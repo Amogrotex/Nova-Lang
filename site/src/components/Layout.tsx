@@ -25,9 +25,22 @@ function ExternalArrow() {
   return <Icon name="arrow-up-right" className="arrow-icon" />;
 }
 
+type Theme = 'dark' | 'light';
+
+function initialTheme(): Theme {
+  try {
+    const saved = window.localStorage.getItem('nova-theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Storage can be unavailable in hardened browser contexts.
+  }
+  return 'dark';
+}
+
 export function Layout({ active, children }: { active: PageId; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const menuButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -46,6 +59,16 @@ export function Layout({ active, children }: { active: PageId; children: ReactNo
       window.cancelAnimationFrame(frame);
     };
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#080a0c' : '#f4f5f0');
+    try {
+      window.localStorage.setItem('nova-theme', theme);
+    } catch {
+      // The theme still applies when storage is unavailable.
+    }
+  }, [theme]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -83,6 +106,15 @@ export function Layout({ active, children }: { active: PageId; children: ReactNo
               Get Nova <Icon name="arrow-right" size={15} />
             </a>
           </div>
+          <button
+            className="theme-toggle"
+            type="button"
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
+          </button>
           <button
             ref={menuButton}
             className="menu-toggle"

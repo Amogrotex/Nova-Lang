@@ -49,8 +49,8 @@ packages/index.html    Package index entry
 libraries/index.html   Library downloads entry
 src/components/        Shared React components and icons
 src/pages/             Page-level React components
-src/styles.css         Site visual system and responsive styles
-public/                Files copied unchanged into the Pages artifact
+src/styles.css         Visual system, light/dark themes, and responsive styles
+public/                 Files copied unchanged into the Pages artifact
 vite.config.ts         Multi-page build and GitHub Pages base path
 ```
 
