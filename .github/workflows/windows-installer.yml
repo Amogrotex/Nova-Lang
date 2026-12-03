@@ -108,6 +108,9 @@ jobs:
             if ($removeStatus -eq 0) { throw 'Niv accepted an unsafe package name.' }
           } finally { $ErrorActionPreference = 'Stop'; Pop-Location }
           Write-Host 'Installer, Nova, and Niv validation smoke tests passed.'
+          # The rejected name intentionally returned nonzero; do not let that
+          # expected status become the GitHub Actions step's final exit code.
+          $global:LASTEXITCODE = 0
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
