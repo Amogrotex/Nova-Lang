@@ -6,9 +6,6 @@ Nova includes a C compiler and virtual machine, a Nova implementation of its
 own compiler and VM, and `niv`, a Git-based package manager. It is an
 experimental project focused on learning, bootstrapping, and language design.
 
-Explore the [Nova website](https://amogrotex.github.io/Nova-Lang/) for the
-language, Niv package manager, and curated package index.
-
 ```nova
 fn greet(name) {
     return "Hello, " + name + "!";
@@ -232,25 +229,7 @@ examples/      Example programs
 tests/         Differential and runtime tests
 bench/         Benchmarks and recorded results
 nova_pkg/      Bundled example package and installed packages
-site/          React + TypeScript website source
-docs/          Built static website served by GitHub Pages
 ```
-
-## Website development
-
-The website uses React, TypeScript, Vite, and Node.js. Its production output is
-static, so GitHub Pages does not need a Node.js runtime.
-
-```bash
-cd site
-npm install
-npm run dev       # local development
-npm run build     # type-check and build into ../docs
-```
-
-The Pages workflow installs the locked dependencies and rebuilds the site before
-deployment. See [`site/README.md`](site/README.md) for the source layout and
-base-path configuration.
 
 ## License
 
