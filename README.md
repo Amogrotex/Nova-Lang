@@ -65,6 +65,18 @@ Make sure the chosen `bin` directory is on your `PATH`. The install target
 provides `nova` and the `niv` package-manager command. Uninstall with
 `make uninstall` and the same `PREFIX`, if used.
 
+### Experimental Windows installer
+
+On Windows, `build-installer.bat` builds an MSYS2-based `Nova-Setup.exe` using
+MSYS2 and Inno Setup. See [Windows build and release instructions](windows/BUILDING.md)
+for prerequisites, installer options, updates, and important limitations. The
+Windows installer path has not yet been validated on Windows.
+
+`nova --version` also checks the latest GitHub Release. For installed Windows
+builds, `nova --update` downloads a published release installer after confirmation.
+The updater requires both the installer and its SHA-256 checksum as release
+assets; pushing commits alone does not publish an update.
+
 ## Language tour
 
 Save the following as `tour.nv` and run it with `./nova tour.nv`:

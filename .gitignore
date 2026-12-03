@@ -5,3 +5,5 @@ nova_pkg/
 nova.json
 nova.prebuilt
 nova-lang.zip
+windows/staging/
+installer-output/

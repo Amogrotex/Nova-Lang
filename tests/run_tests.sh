@@ -208,6 +208,15 @@ else
     cat "$TMP/hash-build.log" "$TMP/hash-unit.log" 2>/dev/null | sed 's/^/      /'
 fi
 
+section "CLI: release update checks"
+if bash tests/test_update_cli.sh > "$TMP/update-cli.log" 2>&1; then
+    ok
+    sed 's/^/  /' "$TMP/update-cli.log"
+else
+    bad 'update_cli' 'release check tests failed'
+    sed 's/^/      /' "$TMP/update-cli.log"
+fi
+
 printf '\nTOTAL: %d passed, %d failed\n' "$pass" "$fail"
 if [ $fail -ne 0 ]; then
     printf 'failed:%s\n' "$failed_names"
