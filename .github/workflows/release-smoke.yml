@@ -1,0 +1,53 @@
+name: Test published Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-smoke:
+    name: Verify published installer and update commands
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download, verify, and install latest release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ 'User-Agent' = 'Nova-Release-Smoke'; 'Accept' = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/Amogrotex/Nova-Lang/releases/latest' -Headers $headers -TimeoutSec 20
+          $tag = [string]$release.tag_name
+          if ($tag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') { throw "Unsupported stable release tag: $tag" }
+          $version = $Matches[1]
+          $exe = @($release.assets | Where-Object { $_.name -ceq 'Nova-Setup.exe' })
+          $sha = @($release.assets | Where-Object { $_.name -ceq 'Nova-Setup.exe.sha256' })
+          if ($exe.Count -ne 1 -or $sha.Count -ne 1) { throw 'Release must contain exactly one installer and one checksum.' }
+          $prefix = '^https://github\.com/Amogrotex/Nova-Lang/releases/download/'
+          if ([string]$exe[0].browser_download_url -notmatch $prefix -or [string]$sha[0].browser_download_url -notmatch $prefix) { throw 'Unexpected release asset origin.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'nova-release-test'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $installer = Join-Path $dir 'Nova-Setup.exe'
+          $checksum = Join-Path $dir 'Nova-Setup.exe.sha256'
+          Invoke-WebRequest -Uri $exe[0].browser_download_url -Headers $headers -OutFile $installer -TimeoutSec 120
+          Invoke-WebRequest -Uri $sha[0].browser_download_url -Headers $headers -OutFile $checksum -TimeoutSec 30
+          $content = Get-Content -Raw -LiteralPath $checksum
+          if ($content -notmatch '^\s*([a-fA-F0-9]{64})(\s+\*?Nova-Setup\.exe)?\s*$') { throw 'Invalid checksum file.' }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ine $Matches[1]) { throw 'Installer checksum mismatch.' }
+          $installDir = Join-Path $dir 'installed'
+          $log = Join-Path $dir 'install.log'
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=!shortcut', ('/DIR="{0}"' -f $installDir), ('/LOG="{0}"' -f $log))
+          $setup = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { if (Test-Path $log) { Get-Content $log }; throw "Setup failed: $($setup.ExitCode)" }
+          $nova = Join-Path $installDir 'nova.exe'
+          $output = & $nova -c 'print(42);'
+          if ($LASTEXITCODE -ne 0 -or (($output | Out-String).Trim() -ne '42')) { throw "Nova execution failed: $output" }
+          $versionOutput = & $nova --version 2>&1 | Out-String
+          Write-Host $versionOutput
+          if ($LASTEXITCODE -ne 0 -or -not $versionOutput.Contains("Nova v$version") -or -not $versionOutput.Contains("Latest GitHub release: $tag")) { throw 'Installed version check failed.' }
+          # This test only exercises the already-current path; it cannot open an installer.
+          $updateOutput = & $nova --update 2>&1 | Out-String
+          Write-Host $updateOutput
+          if ($LASTEXITCODE -ne 0 -or -not $updateOutput.Contains('This release matches your installed version.')) { throw 'Installed update check failed.' }
+          Write-Host 'Published installer, version check and already-current update check passed.'
