@@ -1,8 +1,9 @@
 # Experimental Windows installer and updates
 
 This builds a Windows EXE against the MSYS2 POSIX runtime, not a standalone
-native Windows port. This Windows build and its installer have not yet been
-verified on Windows. Test thoroughly before distributing them.
+native Windows port. GitHub Actions builds and silently installs it on a Windows
+runner, then checks that the installed executable runs a simple program. This
+is a smoke test, not complete validation; test thoroughly before distributing.
 
 ## Prerequisites
 

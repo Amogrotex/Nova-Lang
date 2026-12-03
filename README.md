@@ -69,8 +69,9 @@ provides `nova` and the `niv` package-manager command. Uninstall with
 
 On Windows, `build-installer.bat` builds an MSYS2-based `Nova-Setup.exe` using
 MSYS2 and Inno Setup. See [Windows build and release instructions](windows/BUILDING.md)
-for prerequisites, installer options, updates, and important limitations. The
-Windows installer path has not yet been validated on Windows.
+for prerequisites, installer options, updates, and important limitations.
+GitHub Actions builds and smoke-tests the installer on a Windows runner;
+further testing is needed before distributing it.
 
 `nova --version` also checks the latest GitHub Release. For installed Windows
 builds, `nova --update` downloads a published release installer after confirmation.
