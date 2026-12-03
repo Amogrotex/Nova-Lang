@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PageId } from '../App';
+import GradientASCII from './GradientASCII/GradientASCII';
 import { Icon } from './Icons';
 
 const base = import.meta.env.BASE_URL;
+const asciiColors = {
+  dark: ['#111a08', '#2c450d', '#65a30d', '#d9f99d'],
+  light: ['#f7fee7', '#d9f99d', '#84cc16', '#3f6212'],
+};
 const repository = 'https://github.com/Amogrotex/Nova-Lang';
 
 const navigation: Array<{ id: PageId; label: string; path: string }> = [
@@ -83,6 +88,21 @@ export function Layout({ active, children }: { active: PageId; children: ReactNo
 
   return (
     <>
+      <div className="site-background" aria-hidden="true">
+        <GradientASCII
+          colors={asciiColors[theme]}
+          shape="horizon"
+          cellSize={18}
+          density={0.72}
+          glyphOpacity={0.78}
+          gradientOpacity={0.72}
+          glow={0.24}
+          flicker={0.16}
+          speed={0.7}
+          lightMode={theme === 'light'}
+          dpr={1.5}
+        />
+      </div>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <div className="shell">
         <header className={`topbar${scrolled ? ' is-scrolled' : ''}`}>

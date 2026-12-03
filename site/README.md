@@ -54,5 +54,14 @@ public/                 Files copied unchanged into the Pages artifact
 vite.config.ts         Multi-page build and GitHub Pages base path
 ```
 
+## Ambient background
+
+The animated background uses the TypeScript version of
+[Gradient ASCII](https://reactbits.dev/backgrounds/gradient-ascii) by
+[React Bits](https://reactbits.dev/), adapted to Nova's color themes. The
+component source and its MIT + Commons Clause license notice are kept in
+`src/components/GradientASCII/`. It uses WebGL2, pauses when off-screen, and
+respects the operating system's reduced-motion setting.
+
 The workflow in `.github/workflows/pages.yml` installs dependencies with
 `npm ci`, rebuilds `docs/`, and deploys that directory to GitHub Pages.
