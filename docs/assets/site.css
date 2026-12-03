@@ -27,3 +27,6 @@ body{background:radial-gradient(ellipse 800px 440px at 50% -130px,#211b39 0%,tra
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.button,.card{transition:none}}
 
 .hero-art:after{display:none}.menu-toggle .close-icon{display:none}.menu-toggle[aria-expanded="true"] .menu-icon{display:none}.menu-toggle[aria-expanded="true"] .close-icon{display:block}
+
+/* Keep small vector details legible at all viewport sizes. */
+.arrow-icon{width:14px;height:14px;vertical-align:-.17em}.sparkle-icon{width:12px;height:12px;vertical-align:-.2em;color:#bdacff}
