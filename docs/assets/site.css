@@ -38,3 +38,31 @@ body{background:radial-gradient(ellipse 800px 440px at 50% -130px,#1e1e1e 0%,tra
 @media(max-width:800px){.topbar{gap:14px}.topbar .nav a{padding:10px 12px}}
 @media(max-width:600px){.topbar{top:10px;height:62px;margin:10px 0 16px;padding:0 10px 0 16px}.topbar .brand-mark{width:32px;height:32px}.topbar .menu-toggle{border-radius:50%;width:40px;height:40px}.topbar .nav{top:calc(100% + 10px);left:0;right:0;padding:8px;gap:2px;border-radius:22px;background:#181818ed;border:1px solid #ffffff20;box-shadow:0 18px 40px #000000a6;-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px)}.topbar .nav a{border-radius:999px;padding:12px 16px}}
 [id]{scroll-margin-top:110px}
+
+/* Enhanced frosted top bar and navigation button motion */
+.topbar{background:linear-gradient(135deg,#292929a8,#101010c4);border-color:#ffffff29;-webkit-backdrop-filter:blur(22px) saturate(155%);backdrop-filter:blur(22px) saturate(155%);transition:background .35s ease,border-color .35s ease,box-shadow .35s ease,-webkit-backdrop-filter .35s ease,backdrop-filter .35s ease}
+.topbar.is-scrolled{background:linear-gradient(135deg,#292929d9,#0d0d0df2);border-color:#ffffff38;box-shadow:0 18px 55px #0000008c,inset 0 1px #ffffff1f;-webkit-backdrop-filter:blur(34px) saturate(185%);backdrop-filter:blur(34px) saturate(185%)}
+.topbar .brand{transition:opacity .2s ease,transform .25s ease}
+.topbar .brand:hover{opacity:.85;transform:translateY(-1px)}
+.topbar .nav a{transition:color .2s ease,background .2s ease,box-shadow .2s ease,transform .2s ease}
+.topbar .nav a:hover{background:#ffffff12;transform:translateY(-1px)}
+.topbar .nav a:active{transform:translateY(0) scale(.96)}
+.topbar .nav-github{display:inline-flex;align-items:center;gap:5px;transition:color .2s ease,transform .2s ease}
+.topbar .nav-github:hover{transform:translateY(-1px)}
+.topbar .nav-github .arrow-icon{transition:transform .25s ease}
+.topbar .nav-github:hover .arrow-icon{transform:translate(2px,-2px)}
+.topbar .button{position:relative;isolation:isolate;overflow:hidden;transform:translateZ(0);transition:transform .25s cubic-bezier(.2,.8,.2,1),background .25s ease,border-color .25s ease,box-shadow .25s ease}
+.topbar .button::before{content:'';position:absolute;z-index:-1;top:-60%;bottom:-60%;left:-75%;width:45%;background:linear-gradient(90deg,transparent,#ffffff4d,transparent);transform:skewX(-20deg);transition:left .65s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+.topbar .button:hover{transform:translateY(-2px) scale(1.025);border-color:#ffffff70;box-shadow:0 9px 28px #00000070,0 0 20px #ffffff0d}
+.topbar .button:hover::before{left:140%}
+.topbar .button:active{transform:translateY(0) scale(.96);transition-duration:.08s}
+.topbar .button svg{transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.topbar .button:hover svg{transform:translateX(3px)}
+.topbar .button:focus-visible{box-shadow:0 0 0 4px #ffffff24}
+.topbar .menu-toggle{transition:transform .25s ease,background .25s ease,border-color .25s ease,box-shadow .25s ease}
+.topbar .menu-toggle:hover{background:#ffffff14;border-color:#ffffff4d;box-shadow:0 6px 20px #00000055;transform:rotate(90deg)}
+.topbar .menu-toggle:active{transform:rotate(90deg) scale(.9)}
+.topbar .nav-right{animation:topbar-actions-in .55s cubic-bezier(.2,.8,.2,1) .12s both}
+@keyframes topbar-actions-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:600px){.topbar .nav-right{animation:none}.topbar .button:hover{transform:none}.topbar .menu-toggle:hover{transform:none}.topbar .menu-toggle:active{transform:scale(.9)}}
+@media(prefers-reduced-motion:reduce){.topbar,.topbar .brand,.topbar .nav a,.topbar .nav-github,.topbar .nav-github .arrow-icon,.topbar .button,.topbar .button::before,.topbar .button svg,.topbar .menu-toggle{animation:none!important;transition:none!important}.topbar .nav a:hover,.topbar .nav-github:hover,.topbar .button:hover,.topbar .menu-toggle:hover{transform:none}.topbar .button:hover svg{transform:none}}

@@ -1,5 +1,19 @@
 (() => {
   'use strict';
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    let scrollTicking = false;
+    const updateTopbar = () => {
+      topbar.classList.toggle('is-scrolled', window.scrollY > 16);
+      scrollTicking = false;
+    };
+    updateTopbar();
+    window.addEventListener('scroll', () => {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      window.requestAnimationFrame(updateTopbar);
+    }, { passive: true });
+  }
   const toggle = document.querySelector('.menu-toggle');
   const nav = document.getElementById('nav');
   if (toggle && nav) {
