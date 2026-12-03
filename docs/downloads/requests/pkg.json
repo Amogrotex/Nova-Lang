@@ -1,8 +1,0 @@
-{
-  "name": "requests",
-  "version": "0.1.0",
-  "description": "HTTP client library for Nova (like Python's requests)",
-  "author": "Nova",
-  "entry": "requests.nv",
-  "dependencies": {}
-}
