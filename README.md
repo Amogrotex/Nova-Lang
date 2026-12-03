@@ -144,9 +144,20 @@ share the global namespace; they do not provide isolated module namespaces.
 ./niv help
 ```
 
-Install and run code only from sources you trust. Nova includes file and shell
-builtins and does not sandbox programs. The bundled `requests` example invokes
-`curl` through the shell; it is not a native HTTP client.
+Niv supports GitHub `owner/repository` and `https://`, `http://`, `ssh://`,
+`git://`, `file://`, and `git@host:path` sources. It invokes Git without a shell,
+rejects path-like package names, and will not replace an existing package. The
+`nova_pkg` root must be a real directory, not a symbolic link. Removing a package
+uses the system `rm` tool; both Git and appropriate shell tools must be installed.
+There is currently **no lockfile or commit-pinning support**: clone results can
+change as upstream branches move. Inspect sources and use trusted repositories.
+
+Nova includes file and shell builtins and does not sandbox programs. The bundled
+[`requests`](nova_pkg/requests/README.md) example invokes `curl` through the
+shell; it is not a native HTTP client. It accepts HTTP(S) URLs only, validates
+headers and numeric timeouts, and limits redirect protocols, but does not block
+private network addresses or protect an application against SSRF. Do not fetch
+untrusted URLs without an application-specific network policy.
 
 ## Nova in Nova
 
@@ -180,13 +191,13 @@ make test                       # run examples
 ```
 
 The differential suite compares bytecode, program behavior, and diagnostics
-between the C and Nova implementations. The deep run is slower and more
-memory-intensive. `make test` includes the bundled `requests` example, which
+between the C and Nova implementations. It also runs offline Niv and local HTTP
+integration tests when Python 3, Git, and curl are available (otherwise it reports
+the affected tests as skipped). The deep run is slower and more memory-intensive. `make test` includes the bundled `requests` example, which
 uses `curl`.
 
-> **Warning:** `make clean` currently removes the entire `nova_pkg/` directory,
-> including installed packages and the bundled example package. Back it up
-> first if you need its contents.
+`make clean` removes compiled build artifacts but preserves `nova_pkg/` and
+its installed packages.
 
 ## Benchmarks
 

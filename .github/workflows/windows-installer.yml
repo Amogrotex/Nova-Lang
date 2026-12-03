@@ -95,7 +95,19 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (($output | Out-String).Trim() -ne '42')) {
             throw "Installed Nova smoke test failed: $output"
           }
-          Write-Host 'Installer checksum and installed Nova smoke test passed.'
+          $nivDir = Join-Path $env:RUNNER_TEMP 'NovaNivSmoke'
+          New-Item -ItemType Directory -Force -Path $nivDir | Out-Null
+          Push-Location $nivDir
+          try {
+            & $nova niv init
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath 'nova.json')) { throw 'Niv init failed.' }
+            $ErrorActionPreference = 'Continue'
+            $null = & $nova niv remove '../outside' 2>&1
+            $removeStatus = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if ($removeStatus -eq 0) { throw 'Niv accepted an unsafe package name.' }
+          } finally { $ErrorActionPreference = 'Stop'; Pop-Location }
+          Write-Host 'Installer, Nova, and Niv validation smoke tests passed.'
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4

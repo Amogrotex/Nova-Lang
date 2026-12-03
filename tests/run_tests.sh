@@ -221,6 +221,36 @@ else
     cat "$TMP/cache-build.log" "$TMP/cache-unit.log" 2>/dev/null | sed 's/^/      /'
 fi
 
+section "Package manager and local HTTP integration"
+if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+    if python3 tests/test_niv.py > "$TMP/niv.log" 2>&1; then
+        ok; sed 's/^/  /' "$TMP/niv.log"
+    else
+        bad 'niv_integration' 'offline package manager test failed'
+        sed 's/^/      /' "$TMP/niv.log"
+    fi
+else
+    echo '  skipped niv integration (requires Python 3 and Git)'
+fi
+if command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+    if python3 tests/test_requests.py > "$TMP/requests.log" 2>&1; then
+        ok; sed 's/^/  /' "$TMP/requests.log"
+    else
+        bad 'requests_integration' 'local HTTP integration test failed'
+        sed 's/^/      /' "$TMP/requests.log"
+    fi
+else
+    echo '  skipped requests integration (requires Python 3 and curl)'
+fi
+if [ -e /dev/full ]; then
+    if "$NOVA" -c 'assert(write_file("/dev/full", "x") == false);' > "$TMP/write.log" 2>&1; then
+        ok; echo '  write_file reports a failed write/close'
+    else
+        bad 'write_file_failure' 'failure was not reported'
+        sed 's/^/      /' "$TMP/write.log"
+    fi
+fi
+
 section "CLI: release update checks"
 if bash tests/test_update_cli.sh > "$TMP/update-cli.log" 2>&1; then
     ok

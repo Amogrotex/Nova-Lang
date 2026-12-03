@@ -241,9 +241,9 @@ static NovaVal bi_write_file(NovaVM *vm, int argc, NovaVal *args) {
     FILE *f = fopen(AS_CSTRING(args[0]), "wb");
     if (!f) return nova_bool(false);
     ObjString *data = AS_STRING(args[1]);
-    fwrite(data->chars, 1, data->length, f);
-    fclose(f);
-    return nova_bool(true);
+    size_t written = fwrite(data->chars, 1, data->length, f);
+    int close_status = fclose(f);
+    return nova_bool(written == data->length && close_status == 0);
 }
 
 static NovaVal bi_exists(NovaVM *vm, int argc, NovaVal *args) {

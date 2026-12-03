@@ -26,27 +26,20 @@ fn _substr(s, start, end) {
     if (end < 0) { end = n; }
     if (start < 0) { start = 0; }
     if (end > n) { end = n; }
-    let out = "";
-    for (let i = start; i < end; i = i + 1) { out = out + s[i]; }
-    return out;
+    return s[start:end];
 }
 
 fn _split_char(s, delim) {
     let result = [];
-    let n = len(s);
     let start = 0;
     let dcode = char_code(delim);
-    for (let i = 0; i < n; i = i + 1) {
+    for (let i = 0; i < len(s); i = i + 1) {
         if (char_code(s[i]) == dcode) {
-            let part = "";
-            for (let j = start; j < i; j = j + 1) { part = part + s[j]; }
-            result = result + [part];
+            result.push(s[start:i]);
             start = i + 1;
         }
     }
-    let tail = "";
-    for (let j = start; j < n; j = j + 1) { tail = tail + s[j]; }
-    result = result + [tail];
+    result.push(s[start:]);
     return result;
 }
 
@@ -68,25 +61,47 @@ fn _trim(s) {
 }
 
 fn _lower(s) {
-    let out = "";
-    let n = len(s);
-    for (let i = 0; i < n; i = i + 1) {
+    let parts = [];
+    for (let i = 0; i < len(s); i = i + 1) {
         let c = char_code(s[i]);
-        if (c >= 65 and c <= 90) { out = out + char_from(c + 32); }
-        else { out = out + s[i]; }
+        if (c >= 65 and c <= 90) { parts.push(char_from(c + 32)); }
+        else { parts.push(s[i]); }
     }
-    return out;
+    return join(parts, "");
 }
 
+// Shell-quote one argument; reject NUL (the shell cannot represent it).
 fn _shell_escape(s) {
-    let out = "'";
-    let n = len(s);
-    for (let i = 0; i < n; i = i + 1) {
-        if (s[i] == "'") { out = out + "'\\''"; }
-        else { out = out + s[i]; }
+    let parts = ["'"];
+    for (let i = 0; i < len(s); i = i + 1) {
+        if (char_code(s[i]) == 0) { error("requests: NUL in command argument"); }
+        if (s[i] == "'") { parts.push("'\\''"); }
+        else { parts.push(s[i]); }
     }
-    out = out + "'";
-    return out;
+    parts.push("'");
+    return join(parts, "");
+}
+
+fn _validate_headers(headers) {
+    if (headers == nil) { return; }
+    if (type(headers) != "dict") { error("requests: headers must be a dictionary"); }
+    let ks = keys(headers);
+    for (let i = 0; i < len(ks); i = i + 1) {
+        let k = ks[i];
+        let v = headers[k];
+        if (len(k) == 0 or type(v) != "string") { error("requests: invalid header"); }
+        for (let j = 0; j < len(k); j = j + 1) {
+            let c = char_code(k[j]);
+            if (!((c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+                  (c >= 48 and c <= 57) or c == 45 or c == 95)) {
+                error("requests: invalid header name");
+            }
+        }
+        for (let j = 0; j < len(v); j = j + 1) {
+            let c = char_code(v[j]);
+            if (c == 0 or c == 10 or c == 13) { error("requests: invalid header value"); }
+        }
+    }
 }
 
 fn _build_headers(headers) {
@@ -109,7 +124,7 @@ fn _parse_headers(raw) {
     for (let i = 0; i < n; i = i + 1) {
         let line = _trim(lines[i]);
         if (len(line) == 0) { continue; }
-        if (_substr(line, 0, 5) == "HTTP/") { continue; }
+        if (_substr(line, 0, 5) == "HTTP/") { h = {}; continue; }
         let colon = _find_char(line, ":");
         if (colon > 0) {
             let k = _lower(_trim(_substr(line, 0, colon)));
@@ -120,54 +135,66 @@ fn _parse_headers(raw) {
     return h;
 }
 
-fn _read_file(path) {
-    return shell("cat " + _shell_escape(path));
-}
-
 // ---------------- Internal HTTP core ----------------
 
 fn _request(method, url, body, headers, timeout) {
-    let tmpfile = _trim(shell("mktemp /tmp/nova_http.XXXXXX"));
-    let hdrfile = _trim(shell("mktemp /tmp/nova_hdr.XXXXXX"));
-    let bodyfile = "";
-
+    if (type(url) != "string") { error("requests: URL must be a string"); }
+    if (url[0:7] != "http://" and url[0:8] != "https://") {
+        error("requests: URL must use http or https");
+    }
+    // Validate before creating files or running curl.
+    let quoted_url = _shell_escape(url);
+    _validate_headers(headers);
+    if (body != nil and type(body) != "string") { error("requests: body must be a string"); }
     let timeout_str = "";
-    if (timeout != nil) { timeout_str = " --max-time " + timeout; }
-
+    if (timeout != nil) {
+        if (type(timeout) != "number" or timeout != timeout or timeout < 0 or timeout > 86400) {
+            error("requests: timeout must be a number from 0 to 86400");
+        }
+        timeout_str = " --max-time " + str(timeout);
+    }
     let header_args = _build_headers(headers);
 
+    let tmpfile = _trim(shell("mktemp /tmp/nova_http.XXXXXX"));
+    if (tmpfile == "" or !exists(tmpfile)) { error("requests: cannot create temporary file"); }
+    let hdrfile = _trim(shell("mktemp /tmp/nova_hdr.XXXXXX"));
+    if (hdrfile == "" or !exists(hdrfile)) {
+        shell("rm -f -- " + _shell_escape(tmpfile));
+        error("requests: cannot create temporary file");
+    }
+    let bodyfile = "";
     let body_args = "";
     if (body != nil and method != "GET" and method != "HEAD") {
         bodyfile = _trim(shell("mktemp /tmp/nova_body.XXXXXX"));
-        shell("printf %s " + _shell_escape(body) + " > " + _shell_escape(bodyfile));
+        if (bodyfile == "" or !exists(bodyfile) or !write_file(bodyfile, body)) {
+            shell("rm -f -- " + _shell_escape(tmpfile) + " " + _shell_escape(hdrfile) + " " + _shell_escape(bodyfile));
+            error("requests: cannot write temporary request body");
+        }
         body_args = " --data-binary @" + _shell_escape(bodyfile);
     }
-
-    let cmd = "curl -sSL -D " + _shell_escape(hdrfile) +
+    // -q disables curlrc; restrict schemes on initial requests and redirects.
+    // --globoff guarantees a URL cannot expand into multiple transfers.
+    let cmd = "curl -q -sSL --globoff --proto '=http,https' --proto-redir '=http,https' --max-redirs 10 -D " + _shell_escape(hdrfile) +
               " -o " + _shell_escape(tmpfile) +
-              " -w '%{http_code}'" +
-              timeout_str +
-              header_args +
-              body_args +
-              " -X " + _shell_escape(method) +
-              " " + _shell_escape(url) + " 2>&1";
-    let status = num(_trim(shell(cmd)));
-    let resp_body = _read_file(tmpfile);
-    let resp_headers = _parse_headers(_read_file(hdrfile));
-
-    let clean_cmd = "rm -f " + _shell_escape(tmpfile) + " " + _shell_escape(hdrfile);
+              " -w '%{http_code}'" + timeout_str + header_args + body_args +
+              " -X " + _shell_escape(method) + " --url " + quoted_url + " 2>/dev/null";
+    // Capture curl's exit code: a redirect or network failure can otherwise
+    // leave a misleading HTTP code even though the transfer did not complete.
+    let curl_result = _trim(shell(cmd + "; printf ':%s' \"$?\""));
+    let sep = _find_char(curl_result, ":");
+    let status = 0;
+    if (sep >= 0 and num(curl_result[sep + 1:]) == 0) {
+        status = num(curl_result[0:sep]);
+    }
+    let resp_body = read_file(tmpfile);
+    let raw_headers = read_file(hdrfile);
+    let clean_cmd = "rm -f -- " + _shell_escape(tmpfile) + " " + _shell_escape(hdrfile);
     if (bodyfile != "") { clean_cmd = clean_cmd + " " + _shell_escape(bodyfile); }
     shell(clean_cmd);
-
+    if (resp_body == nil or raw_headers == nil) { error("requests: cannot read temporary response"); }
     let ok = false;
     if (status >= 200 and status < 300) { ok = true; }
-
-    return {
-        "status": status,
-        "ok": ok,
-        "body": resp_body,
-        "headers": resp_headers
-    };
+    return { "status": status, "ok": ok, "body": resp_body, "headers": _parse_headers(raw_headers) };
 }
 
 // ---------------- Public API ----------------

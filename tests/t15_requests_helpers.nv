@@ -1,0 +1,20 @@
+// Offline coverage of the bundled requests helpers on both Nova VMs.
+import "requests";
+assert(_substr("abcdef", 1, 4) == "bcd");
+assert(_substr("abcdef", 2, -1) == "cdef");
+let parts = _split_char("a,,c,", ",");
+assert(len(parts) == 4 and parts[0] == "a" and parts[1] == "" and parts[3] == "");
+assert(_trim(" \tvalue\r\n") == "value");
+assert(_lower("HTTP-HEADER") == "http-header");
+let parsed = _parse_headers("HTTP/1.1 302 Found\r\nX-Old: no\r\n\r\nHTTP/1.1 200 OK\r\nX-New: yes\r\n\r\n");
+assert(parsed["x-old"] == nil and parsed["x-new"] == "yes");
+let caught = false;
+try { get("file:///etc/passwd", nil, 1); } catch (e) { caught = true; }
+assert(caught);
+caught = false;
+try { get("http://example.invalid", nil, "1; echo unsafe"); } catch (e) { caught = true; }
+assert(caught);
+caught = false;
+try { get("http://example.invalid", {"X-Test": "ok\r\nInjected: yes"}, 1); } catch (e) { caught = true; }
+assert(caught);
+print("requests helper checks: ok");

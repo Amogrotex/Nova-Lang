@@ -81,6 +81,7 @@ struct ObjDict {
     Obj obj;
     DictEntry *entries;
     size_t count;     /* number of live entries */
+    size_t used;      /* live entries plus tombstones */
     size_t capacity;  /* number of slots */
 };
 

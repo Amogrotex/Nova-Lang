@@ -113,6 +113,7 @@ ObjDict *nova_new_dict(void) {
     ObjDict *d = (ObjDict *)obj_alloc(NOVA_OBJ_DICT, sizeof(ObjDict));
     d->entries = NULL;
     d->count = 0;
+    d->used = 0;
     d->capacity = 0;
     return d;
 }
@@ -153,18 +154,24 @@ static void dict_adjust_capacity(ObjDict *d, size_t new_cap) {
         dst->value = src->value;
         d->count++;
     }
+    d->used = d->count; /* rehash discards all tombstones */
     if (d->entries) free(d->entries);
     d->entries = new_entries;
     d->capacity = new_cap;
 }
 
 bool dict_set(ObjDict *d, ObjString *key, NovaVal val) {
-    if (d->count + 1 > d->capacity * 0.75) {
-        size_t nc = d->capacity < 8 ? 8 : d->capacity * 2;
+    /* Counting tombstones prevents probe loops from filling every slot. */
+    if (d->used + 1 > d->capacity * 0.75) {
+        /* Rehash at the same size when tombstones are the reason for the
+         * high load; grow only if the live entries need more space. */
+        size_t nc = d->capacity < 8 ? 8 :
+            (d->count + 1 > d->capacity * 0.75 ? d->capacity * 2 : d->capacity);
         dict_adjust_capacity(d, nc);
     }
     DictEntry *e = dict_find_entry(d->entries, d->capacity, key);
     bool is_new = (e->key == NULL || e->key == DICT_TOMBSTONE);
+    if (e->key == NULL) d->used++;
     e->key = key;
     e->value = val;
     if (is_new) d->count++;
@@ -185,6 +192,7 @@ bool dict_delete(ObjDict *d, ObjString *key) {
     if (e->key == NULL || e->key == DICT_TOMBSTONE) return false;
     e->key = DICT_TOMBSTONE;
     e->value = nova_nil();
+    d->count--;
     return true;
 }
 

@@ -59,4 +59,3 @@ run: nova
 
 clean:
 	rm -f $(OBJ) nova niv
-	rm -rf nova_pkg
