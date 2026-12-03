@@ -150,16 +150,6 @@ make clean    # remove build artifacts
 
 Requires a C compiler (gcc or clang) and `make`. Both are preinstalled on macOS and nearly every Linux distro.
 
-## Bootstrap roadmap (self-hosting)
-
-1. ✅ **C bootstrap** (you are here) — a working compiler/VM in C
-2. Add remaining features to Nova: string slicing, dictionaries, file I/O, `import` improvements, closures
-3. Write a Nova tokenizer and parser *in Nova*
-4. Write a Nova bytecode compiler *in Nova*
-5. Write a Nova bytecode VM *in Nova*
-6. Feed the Nova-in-Nova compiler to the C compiler — Nova compiles itself
-7. Throw away the C bootstrap. Nova is now self-hosting.
-
 ## License
 
 MIT. Hack on it.
