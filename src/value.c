@@ -30,6 +30,7 @@ ObjString *nova_take_string(const char *chars, size_t length) {
                                           sizeof(ObjString) + length + 1);
     s->length = length;
     s->hash = hash_string(chars, length);
+    s->global_slot = -1;
     memcpy(s->chars, chars, length);
     s->chars[length] = '\0';
     return s;

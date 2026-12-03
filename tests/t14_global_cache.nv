@@ -1,0 +1,22 @@
+// Repeated global reads/writes, redefinition, late definition, and collision.
+let WT8DibjKQt = 10;
+let Rcd4SgHPDi = 20; // these names have the same FNV-1a hash
+fn read_x() { return WT8DibjKQt; }
+fn read_y() { return Rcd4SgHPDi; }
+fn inc_x() { WT8DibjKQt = WT8DibjKQt + 1; }
+fn later() { return global_declared_later; }
+let caught = false;
+try { later(); } catch (e) { caught = true; }
+assert(caught);
+let global_declared_later = 7;
+assert(later() == 7);
+for (let i = 0; i < 50; i = i + 1) {
+    assert(read_x() == 10 + i);
+    assert(read_y() == 20);
+    inc_x();
+}
+assert(WT8DibjKQt == 60);
+let WT8DibjKQt = 99;
+assert(read_x() == 99);
+assert(read_y() == 20);
+print("global cache correctness: ok");

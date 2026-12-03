@@ -116,3 +116,42 @@ Correctness: `tests/t13_string_hash.nv` exercises equal strings, empty keys,
 resizing, global access and an actual FNV-1a collision; the C unit test
 `tests/string_hash_unit.c` checks exact cached hash values and collision,
 update and delete behavior. The latter runs as part of `tests/run_tests.sh`.
+
+## Follow-up: validated global-slot hints (2026-12-03)
+
+Profiling the dictionary benchmark with a `-pg`-instrumented build identified
+repeated dictionary probes as a substantial cost; many were global lookups.
+Global name strings now remember their last successful global slot. Before
+using a hint, the VM checks that the index is in range and the name in that
+slot is identical or matches in hash, length, and bytes. The hash table remains
+the fallback, including for misses, so a later declaration can be found and
+hints cannot silently point to a different VM's global. Globals retain their
+slots on redefinition and assignment. The hint is an `int` on each string; in
+this 64-bit build `sizeof(ObjString)` remains 32 bytes (the field uses existing
+padding), but layout and memory costs can vary by platform.
+
+Measured here using optimized C builds of the parent commit and this change,
+with `python3 bench/compare_runtime.py /tmp/nova-perf/before ./nova --runs 10`.
+The script alternates execution order and reports the median of ten internal
+benchmark timings per executable. All checksums matched. These are small,
+workload-specific measurements on one machine, not a general speed guarantee;
+repeated batches showed some variability, especially for loop and array.
+
+| workload | before median | after median | after / before |
+|---|---:|---:|---:|
+| repeated long global lookup | 0.167136 s | 0.146292 s | 0.875 |
+| dict | 0.489449 s | 0.456193 s | 0.932 |
+| calls | 0.683745 s | 0.592629 s | 0.867 |
+| loop | 0.432249 s | 0.408856 s | 0.946 |
+| strings | 0.137255 s | 0.115444 s | 0.841 |
+| fib | 0.166938 s | 0.155111 s | 0.929 |
+| array | 0.325679 s | 0.268573 s | 0.825 |
+| sieve | 0.785477 s | 0.734234 s | 0.935 |
+
+Correctness: `tests/t14_global_cache.nv` checks reads, writes, late declaration,
+redefinition and colliding identifiers in both the C and self-hosted VMs.
+`tests/global_cache_unit.c` checks hash collisions, invalid/out-of-range
+hints, index growth, reinitialization, and two VMs assigning different slots.
+It is included in `tests/run_tests.sh` and also passed with AddressSanitizer
+and UndefinedBehaviorSanitizer. The deep suite passed 113 checks; its stage-3
+checks cover opcodes, main and dump, not the larger compiler or VM.

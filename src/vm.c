@@ -54,8 +54,25 @@ NovaVal vm_peek(NovaVM *vm, int dist) {
 /* ---- Globals ---- */
 
 int vm_find_global(NovaVM *vm, ObjString *name) {
+    /* A name can outlive a run or be used with another VM. Validate the
+     * cached slot against this VM rather than caching a VM pointer. Globals
+     * never change slots, but a different VM may assign a different slot. */
+    int cached = name->global_slot;
+    if (cached >= 0 && cached < vm->global_count) {
+        ObjString *actual = vm->global_names[cached];
+        if (actual == name ||
+            (actual->hash == name->hash && actual->length == name->length &&
+             memcmp(actual->chars, name->chars, name->length) == 0)) {
+            return cached;
+        }
+    }
     NovaVal slot;
-    if (dict_get(vm->global_index, name, &slot)) return (int)AS_NUM(slot);
+    if (dict_get(vm->global_index, name, &slot)) {
+        name->global_slot = (int)AS_NUM(slot);
+        return name->global_slot;
+    }
+    /* Never cache misses: a later declaration can introduce the name. */
+    name->global_slot = -1;
     return -1;
 }
 

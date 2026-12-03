@@ -208,6 +208,19 @@ else
     cat "$TMP/hash-build.log" "$TMP/hash-unit.log" 2>/dev/null | sed 's/^/      /'
 fi
 
+section "C runtime: validated global cache unit test"
+if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
+    tests/global_cache_unit.c src/core.c src/value.c src/chunk.c src/lexer.c \
+    src/compiler.c src/vm.c src/builtin.c src/niv.c src/diag.c -lm \
+    -o "$TMP/global_cache_unit" > "$TMP/cache-build.log" 2>&1 && \
+    "$TMP/global_cache_unit" > "$TMP/cache-unit.log" 2>&1; then
+    ok
+    echo '  global cache unit passed'
+else
+    bad 'global_cache_unit' 'build or test failed'
+    cat "$TMP/cache-build.log" "$TMP/cache-unit.log" 2>/dev/null | sed 's/^/      /'
+fi
+
 section "CLI: release update checks"
 if bash tests/test_update_cli.sh > "$TMP/update-cli.log" 2>&1; then
     ok

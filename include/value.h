@@ -54,6 +54,7 @@ struct ObjString {
     Obj obj;
     size_t length;
     uint32_t hash;   /* FNV-1a of immutable contents, computed at creation */
+    int global_slot; /* last resolved global slot; validate before reuse */
     char chars[];    /* flexible array member */
 };
 
