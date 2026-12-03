@@ -36,7 +36,8 @@ It does not install the result or publish a release. Alternatively, the
 **Build Windows installer** GitHub Actions workflow builds and smoke-tests the
 installer on pushes, pull requests, and manual runs. Download the
 `Nova-Windows-Installer` artifact from a successful run's summary. Artifacts
-are retained for 30 days and are not automatically GitHub Releases.
+are retained for 30 days. A push of a matching version tag also automatically
+publishes a GitHub Release after the Windows build and smoke test pass.
 
 The installer can add Nova
 to the user's PATH, create a Start menu folder shortcut, and register Nova in
@@ -70,20 +71,30 @@ A checksum checks integrity, not publisher identity; releases are not currently
 signed. The installer still needs normal user interaction. Temporary update
 files may remain in the system temp directory.
 
-**No GitHub Release is currently published.** The updater will report that
-until one is created; pushing to `main` alone does not create an update.
+Pushing to `main` alone does not create an update. A published GitHub Release
+must exist before the updater can find it.
 
-## Publish a release
+## Publish a release automatically
 
-1. Update `NOVA_VERSION` in `include/nova.h` and `NovaVersion` in
-   `windows/nova-setup.iss` to the same version. Commit and test the source.
-2. Build and test the installer with `build-installer.bat` on Windows.
-3. Create a GitHub Release with a tag matching the version, for example
-   `v0.1.1`, and publish it (not as a draft or prerelease).
-4. Attach **both** generated files, with these exact names:
-   `Nova-Setup.exe` and `Nova-Setup.exe.sha256`.
-5. Test `nova --version` and `nova --update` from an older installation.
+1. Set `NOVA_VERSION` in `include/nova.h` and `NovaVersion` in
+   `windows/nova-setup.iss` to the same version. Commit, test and push it.
+2. Create and push the matching version tag, for example:
 
-Release tags must be `vMAJOR.MINOR.PATCH` (or without the `v`), optionally with
-a suffix such as `-rc.1`. A different latest tag is not necessarily newer;
-verify release ordering before accepting an update.
+   ```bash
+   git tag v0.1.1
+   git push origin v0.1.1
+   ```
+
+3. The Windows workflow checks both version fields, builds the installer and
+   smoke-tests it. Only after those succeed, a separate job creates a draft
+   GitHub Release, uploads `Nova-Setup.exe` and `Nova-Setup.exe.sha256`, and
+   publishes it. A normal `main` push builds artifacts but does not publish.
+4. Check the Actions run and test `nova --version` and `nova --update` from an
+   older installation before relying on the release.
+
+Use tags like `v0.1.1`; suffixes such as `v0.1.1-rc.1` are published as
+prereleases and do not appear in GitHub's latest stable release endpoint.
+The workflow refuses to overwrite an existing release. If a failed run leaves
+an incomplete draft, inspect and remove or finish it manually before retrying.
+A different latest tag is not necessarily newer; verify the version before
+accepting an update. Checksums are not digital signatures.

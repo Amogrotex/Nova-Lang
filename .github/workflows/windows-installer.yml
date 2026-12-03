@@ -3,6 +3,7 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -17,6 +18,24 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Validate release tag against source version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag: $tag. Use vMAJOR.MINOR.PATCH, optionally with a prerelease suffix."
+          }
+          $version = $tag.Substring(1)
+          $header = Get-Content include/nova.h -Raw
+          $setup = Get-Content windows/nova-setup.iss -Raw
+          if ($header -cnotmatch ('(?m)^#define NOVA_VERSION "' + [regex]::Escape($version) + '"\s*$')) {
+            throw "Tag $tag does not match NOVA_VERSION in include/nova.h."
+          }
+          if ($setup -cnotmatch ('(?m)^#define NovaVersion "' + [regex]::Escape($version) + '"\s*$')) {
+            throw "Tag $tag does not match NovaVersion in windows/nova-setup.iss."
+          }
 
       - name: Set up MSYS2 compiler
         id: msys2
@@ -87,3 +106,41 @@ jobs:
             installer-output/Nova-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: windows-installer
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Nova-Windows-Installer
+          path: release-files
+
+      - name: Verify checksum and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-files
+          sha256sum --check Nova-Setup.exe.sha256
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; refusing to overwrite it." >&2
+            echo 'If a prior run left a draft, remove it or finish it manually before retrying.' >&2
+            exit 1
+          fi
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" Nova-Setup.exe Nova-Setup.exe.sha256 \
+            --verify-tag --draft --title "Nova $RELEASE_TAG" \
+            --notes "Automated Windows installer build for $RELEASE_TAG." "${flags[@]}"
+          # Publish only after both assets have been uploaded successfully.
+          gh release edit "$RELEASE_TAG" --draft=false
