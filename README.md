@@ -6,6 +6,9 @@ Nova includes a C compiler and virtual machine, a Nova implementation of its
 own compiler and VM, and `niv`, a Git-based package manager. It is an
 experimental project focused on learning, bootstrapping, and language design.
 
+Explore the [Nova website](https://amogrotex.github.io/Nova-Lang/) for the
+language, Niv package manager, and curated package index.
+
 ```nova
 fn greet(name) {
     return "Hello, " + name + "!";
