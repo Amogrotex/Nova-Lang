@@ -1,0 +1,16 @@
+// fib.nv - recursive Fibonacci: function-call overhead.
+//   nova bench/fib.nv [n]        (default 30)
+fn fib(n) {
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+let n = 30;
+let a = args();
+if (len(a) > 2) { n = num(a[2]); }
+
+let t0 = clock();
+let r = fib(n);
+let t1 = clock();
+print("result:", r);
+print("time:", t1 - t0);

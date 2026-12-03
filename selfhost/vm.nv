@@ -1,0 +1,673 @@
+// vm.nv - Nova's bytecode virtual machine, written in Nova.
+//
+// Runs the same bytecode the C VM runs (see src/vm.c), with the same
+// semantics and the same error messages.
+//
+// Representation
+//   function   ["fn", name, arity, code, consts, lines, FN_TAG]
+//   stack      one Nova array; slot numbers are plain indices
+//   frame      [function, ip, base]
+//   handler    [frame_index, catch_ip, sp]
+//
+// The hot state (stack, sp, ip, base, code, consts, frames, globals) is kept
+// in locals of vm_loop; the VM dict only holds what changes rarely. vm["ip"]
+// is written only where an error can be raised, not once per instruction.
+//
+// Errors: every failure (ours, or one raised by a host builtin) is raised
+// with error(), which unwinds to the try/catch in vm_run. There the error is
+// either delivered to the guest's innermost handler or reported as fatal.
+
+import "opcodes";
+
+let FRAMES_MAX = 128;
+let HANDLER_MAX = 64;
+
+// The host's type() builtin, unwrapped.
+//
+// The guest's type() is type_wrapper below, which reports guest functions as
+// "function". The VM's own code must keep seeing functions as the arrays they
+// are, so it uses __host_type instead. When the toolchain itself runs on a
+// Nova VM, its type() is that VM's wrapper, which is why __host_type is
+// handed down from stage to stage by builtin_globals() in main.nv.
+fn __pick_host_type() {
+    try {
+        return __host_type;      // provided by the previous stage
+    } catch (e) {
+        return type;              // stage 1: our own type() is the C VM's
+    }
+}
+
+let __host_type = __pick_host_type();
+
+// The host builtins host_call treats specially. They are the same host
+// functions at every bootstrap stage, so they are captured once here instead
+// of being looked up in the VM dict on every call.
+let PRINT_FN = print;
+let WRITE_FN = write;
+let INPUT_FN = input;
+let RANGE_FN = range;
+let ASSERT_FN = assert;
+let GLOBALS_FN = globals;
+let ARGS_FN = args;
+let KEYS_FN = keys;
+let JOIN_FN = join;
+let PUSH_FN = push;
+let APPEND_FN = append;
+let LEN_FN = len;
+
+fn vm_new(g) {
+    let vm = {};
+    vm["g"] = g;                  // globals: name -> value
+    vm["stack"] = [];
+    vm["sp"] = 0;
+    vm["frames"] = [];
+    vm["fcount"] = 0;
+    vm["handlers"] = [];
+    vm["hcount"] = 0;
+    vm["imported"] = {};
+    vm["import_dir"] = "";
+    vm["args"] = [];
+    vm["ip"] = 0;                 // start of the instruction being executed
+    // The guest's type() is the wrapper below, not the host's type(): the VM
+    // itself must keep seeing functions as the arrays they are.
+    vm["type_wrapper"] = g["type"];
+    return vm;
+}
+
+// What the guest's globals() returns: everything except the toolchain's own
+// hand-down, which the C VM's globals() would not contain either.
+fn copy_globals(g) {
+    let out = {};
+    let ks = keys(g);
+    for (let i = 0; i < len(ks); i = i + 1) {
+        let k = ks[i];
+        if (k == "__host_type") { continue; }
+        out[k] = g[k];
+    }
+    return out;
+}
+
+// A guest function is the array ["fn", name, arity, code, consts, lines,
+// FN_TAG]; the tag is what tells it from an ordinary array. The VM's own code
+// has to inspect function values through the guest builtins, and len()
+// refuses a function (as it does in the C VM), so the test must not use len()
+// either: one type test and one comparison is all it costs.
+fn is_fn(v) {
+    if (__host_type(v) != "array") { return false; }
+    return v[6] == FN_TAG;
+}
+
+// The guest's type(): a guest function is an array on the host, so it has to
+// be reported as a function. Bound to the guest's "type" global by main.nv.
+// (Every other part of the VM uses __host_type.)
+fn type_wrapper(v) {
+    if (is_fn(v)) { return "function"; }
+    return __host_type(v);
+}
+
+// True when v is, or contains, a guest function. The host would print such a
+// value as an array, so print/write format it here instead.
+fn contains_fn(v) {
+    let t = __host_type(v);
+    if (t == "array") {
+        if (is_fn(v)) { return true; }
+        for (let i = 0; i < len(v); i = i + 1) {
+            if (contains_fn(v[i])) { return true; }
+        }
+        return false;
+    }
+    if (t == "dict") {
+        let ks = keys(v);
+        for (let i = 0; i < len(ks); i = i + 1) {
+            if (contains_fn(v[ks[i]])) { return true; }
+        }
+        return false;
+    }
+    return false;
+}
+
+// The text the C VM's nova_print_val produces for v.
+fn format_value(vm, v) {
+    // The type wrapper stands in for the host's "type" builtin.
+    if (vm["type_wrapper"] != nil and v == vm["type_wrapper"]) { return "<native fn type>"; }
+    let t = __host_type(v);
+    if (t == "array") {
+        if (is_fn(v)) { return "<fn " + v[1] + ">"; }
+        let parts = [];
+        for (let i = 0; i < len(v); i = i + 1) { parts.push(format_value(vm, v[i])); }
+        return "[" + join(parts, ", ") + "]";
+    }
+    if (t == "dict") {
+        let ks = keys(v);
+        let parts = [];
+        for (let i = 0; i < len(ks); i = i + 1) {
+            let k = ks[i];
+            parts.push(format_value(vm, k) + ": " + format_value(vm, v[k]));
+        }
+        return "{" + join(parts, ", ") + "}";
+    }
+    if (t == "string") { return v; }
+    if (t == "function") {
+        // A host builtin: its name is the global it is bound to.
+        let g = vm["g"];
+        let ks = keys(g);
+        for (let i = 0; i < len(ks); i = i + 1) {
+            let k = ks[i];
+            if (g[k] == v) { return "<native fn " + k + ">"; }
+        }
+        return "<native fn ?>";
+    }
+    return str(v);
+}
+
+// print/write when an argument holds a guest function: format it here so the
+// output matches the C VM byte for byte.
+fn host_print(vm, callee, stack, ci, argc) {
+    for (let i = 0; i < argc; i = i + 1) {
+        if (i > 0) { WRITE_FN(" "); }
+        WRITE_FN(format_value(vm, stack[ci + 1 + i]));
+    }
+    if (callee == PRINT_FN) { WRITE_FN("\n"); }
+    return nil;
+}
+
+// Call something that is not a guest function: a host builtin, or a function
+// of the host program. The callee sits at stack[ci] and the arguments follow.
+fn host_call(vm, callee, stack, ci, argc) {
+    let tw = vm["type_wrapper"];
+    if (callee == PRINT_FN or callee == WRITE_FN) {
+        // print/write when an argument holds a guest function, or the type
+        // wrapper: format it here so the output matches the C VM.
+        let special = false;
+        for (let i = 0; i < argc; i = i + 1) {
+            let v = stack[ci + 1 + i];
+            if (contains_fn(v) or (tw != nil and v == tw)) { special = true; break; }
+        }
+        if (special) { return host_print(vm, callee, stack, ci, argc); }
+    } else if (callee == GLOBALS_FN) {
+        if (argc != 0) { error("native globals expects 0 args, got " + str(argc)); }
+        return copy_globals(vm["g"]);
+    } else if (callee == ARGS_FN) {
+        if (argc != 0) { error("native args expects 0 args, got " + str(argc)); }
+        let a = vm["args"];
+        return a[0:len(a)];
+    } else if (callee == LEN_FN or callee == KEYS_FN or callee == JOIN_FN or callee == APPEND_FN or callee == PUSH_FN) {
+        // Builtins that would otherwise treat a guest function as an array.
+        if (argc >= 1 and is_fn(stack[ci + 1])) {
+            if (callee == LEN_FN and argc == 1) { error("len() needs a string, array, or dict"); }
+            if (callee == KEYS_FN and argc == 1) { error("keys() expects a dict or array"); }
+            if (callee == JOIN_FN and argc == 2) { error("join() expects an array"); }
+            if (callee == APPEND_FN and argc == 2) { error("append() first arg must be array"); }
+            if (callee == PUSH_FN and argc == 2) { return nil; }
+        }
+    }
+    // The type wrapper stands in for a builtin, so it reports like one. (When
+    // it is a host function it is called from here; when it is a guest
+    // function the same check sits in OP_CALL.)
+    if (tw != nil and callee == tw and argc != 1) {
+        error("native type expects 1 args, got " + str(argc));
+    }
+    if (argc == 0) { return callee(); }
+    if (argc == 1) { return callee(stack[ci + 1]); }
+    if (argc == 2) { return callee(stack[ci + 1], stack[ci + 2]); }
+    if (argc == 3) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3]); }
+    if (argc == 4) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3], stack[ci + 4]); }
+    if (argc == 5) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3], stack[ci + 4], stack[ci + 5]); }
+    if (argc == 6) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3], stack[ci + 4], stack[ci + 5], stack[ci + 6]); }
+    if (argc == 7) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3], stack[ci + 4], stack[ci + 5], stack[ci + 6], stack[ci + 7]); }
+    if (argc == 8) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3], stack[ci + 4], stack[ci + 5], stack[ci + 6], stack[ci + 7], stack[ci + 8]); }
+
+    // Variadic builtins called with more than eight arguments.
+    if (callee == PRINT_FN or callee == WRITE_FN) {
+        return host_print(vm, callee, stack, ci, argc);
+    }
+    if (callee == INPUT_FN) { return callee(stack[ci + 1]); }
+    if (callee == RANGE_FN) { return callee(stack[ci + 1], stack[ci + 2], stack[ci + 3]); }
+    if (callee == ASSERT_FN) { return callee(stack[ci + 1], stack[ci + 2]); }
+    error("too many arguments to host function");
+    return nil;
+}
+
+// Find and compile an imported module; the search order matches the C VM.
+fn vm_import(vm, name) {
+    let dir = vm["import_dir"];
+    let path = "";
+    let src = nil;
+    if (dir != "") {
+        path = dir + "/" + name + ".nv";
+        src = read_file(path);
+    }
+    if (src == nil) {
+        path = name + ".nv";
+        src = read_file(path);
+    }
+    if (src == nil) {
+        path = "./nova_pkg/" + name + "/" + name + ".nv";
+        src = read_file(path);
+    }
+    if (src == nil) {
+        error("could not import module '" + name + "'");
+        return nil;
+    }
+    return compile_source(src, path);
+}
+
+fn vm_trace(vm) {
+    let frames = vm["frames"];
+    let fcount = vm["fcount"];
+    if (fcount == 0) { return; }
+    let i = fcount - 1;
+    while (i >= 1) {
+        let fr = frames[i];
+        let f = fr[0];
+        let lines = f[5];
+        let ip = fr[1] - 1;
+        if (i == fcount - 1) { ip = vm["ip"]; }
+        let line = 0;
+        if (ip >= 0 and ip < len(lines)) { line = lines[ip]; }
+        print("  in " + f[1] + "() at line " + str(line));
+        i = i - 1;
+    }
+}
+
+// A host error reached us. Hand it to the guest's innermost handler, or
+// report it as an uncaught error.
+fn vm_handle_error(vm, e) {
+    let hc = vm["hcount"];
+    if (hc == 0) {
+        // Uncaught: leave the frames alone so vm_trace can report them.
+        return ["error", str(e)];
+    }
+    let h = vm["handlers"][hc - 1];
+    vm["hcount"] = hc - 1;
+    vm["fcount"] = h[0] + 1;
+    vm["frames"][h[0]][1] = h[1];
+    let sp = h[2];
+    vm["stack"][sp] = str(e);
+    vm["sp"] = sp + 1;
+    return nil;
+}
+
+// Run until the program stops. Returns ["ok", nil], ["error", msg] or
+// ["fatal", msg]; "fatal" is a failure that no guest try/catch can catch
+// (a module that failed to compile), exactly as in the C VM.
+fn vm_run(vm, f) {
+    let stack = vm["stack"];
+    stack[0] = f;
+    vm["sp"] = 1;
+    vm["frames"] = [[f, 0, 0]];
+    vm["fcount"] = 1;
+    vm["handlers"] = [];
+    vm["hcount"] = 0;
+    while (true) {
+        let st = nil;
+        try {
+            st = vm_loop(vm);
+        } catch (e) {
+            st = vm_handle_error(vm, e);
+        }
+        if (st != nil) { return st; }
+    }
+    return ["ok", nil];
+}
+
+// Raise a runtime error in the instruction that starts at offset `at`.
+fn fail(vm, at, msg) {
+    vm["ip"] = at;
+    error(msg);
+}
+
+fn vm_loop(vm) {
+    let stack = vm["stack"];
+    let frames = vm["frames"];
+    let g = vm["g"];
+    let fcount = vm["fcount"];
+    let sp = vm["sp"];
+    let fr = frames[fcount - 1];
+    let f = fr[0];
+    let ip = fr[1];
+    let base = fr[2];
+    let code = f[3];
+    let consts = f[4];
+
+    while (true) {
+        let op = code[ip];
+        ip = ip + 1;
+
+        // The opcode tests are grouped by range, and inside each group the
+        // most frequent opcode comes first.
+
+        if (op < 11) {
+            // ---- constants, stack, locals, globals ----
+            if (op < 6) {
+                if (op == 3) {                       // OP_CONSTANT u16
+                    let k = code[ip] + code[ip + 1] * 256;
+                    ip = ip + 2;
+                    stack[sp] = consts[k];
+                    sp = sp + 1;
+                } else if (op == 4) {                // OP_POP
+                    sp = sp - 1;
+                } else if (op == 5) {                // OP_DUP
+                    stack[sp] = stack[sp - 1];
+                    sp = sp + 1;
+                } else if (op == 0) {                // OP_NIL
+                    stack[sp] = nil;
+                    sp = sp + 1;
+                } else if (op == 1) {                // OP_TRUE
+                    stack[sp] = true;
+                    sp = sp + 1;
+                } else {                             // OP_FALSE
+                    stack[sp] = false;
+                    sp = sp + 1;
+                }
+            } else {
+                if (op == 6) {                       // OP_GET_LOCAL u8
+                    let slot = code[ip];
+                    ip = ip + 1;
+                    stack[sp] = stack[base + slot];
+                    sp = sp + 1;
+                } else if (op == 7) {                // OP_SET_LOCAL u8
+                    let slot = code[ip];
+                    ip = ip + 1;
+                    stack[base + slot] = stack[sp - 1];
+                } else if (op == 9) {                // OP_GET_GLOBAL u16
+                    let k = code[ip] + code[ip + 1] * 256;
+                    ip = ip + 2;
+                    let name = consts[k];
+                    let v = g[name];
+                    if (v == nil and !has(g, name)) {
+                        fail(vm, ip - 3, "undefined variable '" + name + "'");
+                    }
+                    stack[sp] = v;
+                    sp = sp + 1;
+                } else if (op == 8) {                // OP_DEF_GLOBAL u16
+                    let k = code[ip] + code[ip + 1] * 256;
+                    ip = ip + 2;
+                    let name = consts[k];
+                    g[name] = stack[sp - 1];
+                    sp = sp - 1;
+                } else {                             // OP_SET_GLOBAL u16
+                    let k = code[ip] + code[ip + 1] * 256;
+                    ip = ip + 2;
+                    let name = consts[k];
+                    if (!has(g, name)) {
+                        fail(vm, ip - 3, "undefined variable '" + name + "'");
+                    }
+                    g[name] = stack[sp - 1];
+                }
+            }
+        } else if (op < 24) {
+            // ---- arithmetic and comparison ----
+            if (op < 16) {
+                // 11 ADD, 12 SUB, 13 MUL, 14 DIV, 15 MOD
+                let b = stack[sp - 1];
+                let a = stack[sp - 2];
+                sp = sp - 2;
+                vm["ip"] = ip - 1;                   // the host raises on bad operands
+                if (op == 11) {
+                    let r = a + b;
+                    // A number can only come from two numbers, and a guest
+                    // function is an array to the host, which would
+                    // concatenate it; the C VM stringifies it to "<object>".
+                    if (__host_type(r) == "number" or !(is_fn(a) or is_fn(b))) {
+                        stack[sp] = r;
+                    } else {
+                        stack[sp] = str(a) + str(b);
+                    }
+                }
+                else if (op == 12) { stack[sp] = a - b; }
+                else if (op == 13) { stack[sp] = a * b; }
+                else if (op == 14) { stack[sp] = a / b; }
+                else { stack[sp] = a % b; }
+                sp = sp + 1;
+            } else if (op < 20) {
+                // 16 NEGATE, 17 NOT, 18 EQ, 19 NEQ
+                if (op == 18 or op == 19) {
+                    let b = stack[sp - 1];
+                    let a = stack[sp - 2];
+                    sp = sp - 2;
+                    if (op == 18) { stack[sp] = a == b; }
+                    else { stack[sp] = a != b; }
+                    sp = sp + 1;
+                } else if (op == 17) {                // OP_NOT
+                    stack[sp - 1] = !stack[sp - 1];
+                } else {                             // OP_NEGATE
+                    vm["ip"] = ip - 1;
+                    stack[sp - 1] = -stack[sp - 1];
+                }
+            } else {
+                // 20 LT, 21 GT, 22 LTE, 23 GTE
+                let b = stack[sp - 1];
+                let a = stack[sp - 2];
+                sp = sp - 2;
+                vm["ip"] = ip - 1;                   // the host raises on values it cannot compare
+                if (op == 20) { stack[sp] = a < b; }
+                else if (op == 21) { stack[sp] = a > b; }
+                else if (op == 22) { stack[sp] = a <= b; }
+                else { stack[sp] = a >= b; }
+                sp = sp + 1;
+            }
+        } else if (op < 31) {
+            // ---- jumps, calls, returns ----
+            if (op < 28) {
+                let off = code[ip] + code[ip + 1] * 256;
+                ip = ip + 2;
+                if (op == 25) {                      // OP_JUMP_IF_FALSE (peeks)
+                    if (!stack[sp - 1]) { ip = ip + off; }
+                } else if (op == 24) {               // OP_JUMP
+                    ip = ip + off;
+                } else if (op == 27) {               // OP_LOOP
+                    ip = ip - off;
+                } else {                             // OP_JUMP_IF_TRUE (peeks)
+                    if (stack[sp - 1]) { ip = ip + off; }
+                }
+            } else if (op == 28) {                   // OP_CALL u8
+                let argc = code[ip];
+                ip = ip + 1;
+                let ci = sp - argc - 1;
+                let callee = stack[ci];
+                if (__host_type(callee) == "array") {
+                    if (callee[6] != FN_TAG) {
+                        fail(vm, ip - 2, "can only call functions");   // an array, but not a function
+                    }
+                    if (callee == vm["type_wrapper"] and argc != 1) {
+                        fail(vm, ip - 2, "native type expects 1 args, got " + str(argc));
+                    }
+                    if (argc != callee[2]) {
+                        fail(vm, ip - 2, "expected " + str(callee[2]) + " args, got " + str(argc));
+                    }
+                    if (fcount >= FRAMES_MAX) { fail(vm, ip - 2, "call stack overflow"); }
+                    frames[fcount - 1][1] = ip;      // where the caller resumes
+                    frames[fcount] = [callee, 0, ci];
+                    fcount = fcount + 1;
+                    vm["fcount"] = fcount;
+                    f = callee;
+                    code = f[3];
+                    consts = f[4];
+                    ip = 0;
+                    base = ci;
+                } else {
+                    vm["ip"] = ip - 2;               // a host builtin may raise
+                    let res = host_call(vm, callee, stack, ci, argc);
+                    stack[ci] = res;
+                    sp = ci + 1;
+                }
+            } else {                                 // OP_RETURN_0 / OP_RETURN_1
+                let ret = nil;
+                if (op == 30) {
+                    ret = stack[sp - 1];
+                    sp = sp - 1;
+                }
+                if (fcount == 1) {
+                    sp = base;
+                    return ["ok", nil];
+                }
+                // Drop the exception handlers of the frame we are leaving.
+                let hc = vm["hcount"];
+                while (hc > 0 and vm["handlers"][hc - 1][0] >= fcount - 1) { hc = hc - 1; }
+                vm["hcount"] = hc;
+                fcount = fcount - 1;
+                vm["fcount"] = fcount;
+                sp = base;
+                fr = frames[fcount - 1];
+                f = fr[0];
+                ip = fr[1];
+                base = fr[2];
+                code = f[3];
+                consts = f[4];
+                stack[sp] = ret;
+                sp = sp + 1;
+            }
+        } else if (op < 35) {
+            // ---- arrays ----
+            if (op == 32) {                          // OP_ARRAY_GET
+                let idx = stack[sp - 1];
+                let arr = stack[sp - 2];
+                sp = sp - 2;
+                let ta = __host_type(arr);
+                let ti = __host_type(idx);
+                if (ta == "array" and ti == "number") {
+                    stack[sp] = arr[idx];
+                } else if (ta == "string" and ti == "number") {
+                    stack[sp] = arr[idx];
+                } else if (ta == "dict" and ti == "string") {
+                    stack[sp] = arr[idx];
+                } else {
+                    fail(vm, ip - 1, "index type mismatch (use int for arrays/strings, string key for dicts)");
+                }
+                sp = sp + 1;
+            } else if (op == 33) {                   // OP_ARRAY_SET
+                let val = stack[sp - 1];
+                let idx = stack[sp - 2];
+                let arr = stack[sp - 3];
+                sp = sp - 3;
+                let ta = __host_type(arr);
+                let ti = __host_type(idx);
+                if (ta == "array" and ti == "number") {
+                    arr[idx] = val;
+                } else if (ta == "dict" and ti == "string") {
+                    arr[idx] = val;
+                } else {
+                    fail(vm, ip - 1, "invalid index assignment target");
+                }
+                stack[sp] = val;
+                sp = sp + 1;
+            } else if (op == 34) {                   // OP_ARRAY_PUSH
+                let val = stack[sp - 1];
+                let arr = stack[sp - 2];
+                sp = sp - 2;
+                if (__host_type(arr) != "array" or arr[6] == FN_TAG) {
+                    fail(vm, ip - 1, "push() on non-array");
+                }
+                arr.push(val);
+                stack[sp] = arr;
+                sp = sp + 1;
+            } else {                                 // OP_ARRAY_NEW u8
+                let count = code[ip];
+                ip = ip + 1;
+                let arr = stack[sp - count : sp];
+                sp = sp - count;
+                stack[sp] = arr;
+                sp = sp + 1;
+            }
+        } else if (op < 40) {
+            // ---- dictionaries and length ----
+            if (op == 39) {                          // OP_LEN
+                let v = stack[sp - 1];
+                let t = __host_type(v);
+                if (t == "string" or t == "dict" or (t == "array" and v[6] != FN_TAG)) {
+                    stack[sp - 1] = len(v);
+                } else {
+                    fail(vm, ip - 1, "len() needs a string, array, or dict");
+                }
+            } else if (op == 36) {                   // OP_DICT_SET: d k v -- d
+                let val = stack[sp - 1];
+                let key = stack[sp - 2];
+                let d = stack[sp - 3];
+                sp = sp - 3;
+                if (__host_type(d) != "dict") { fail(vm, ip - 1, "dict set on non-dict"); }
+                if (__host_type(key) != "string") { fail(vm, ip - 1, "dict keys must be strings"); }
+                d[key] = val;
+                stack[sp] = d;
+                sp = sp + 1;
+            } else if (op == 37) {                   // OP_DICT_GET
+                let key = stack[sp - 1];
+                let d = stack[sp - 2];
+                sp = sp - 2;
+                if (__host_type(d) != "dict") { fail(vm, ip - 1, "dict get on non-dict"); }
+                if (__host_type(key) != "string") { fail(vm, ip - 1, "dict keys must be strings"); }
+                stack[sp] = d[key];
+                sp = sp + 1;
+            } else if (op == 38) {                   // OP_DICT_HAS
+                let key = stack[sp - 1];
+                let d = stack[sp - 2];
+                sp = sp - 2;
+                if (__host_type(d) != "dict") { fail(vm, ip - 1, "dict has on non-dict"); }
+                if (__host_type(key) != "string") { fail(vm, ip - 1, "dict keys must be strings"); }
+                stack[sp] = has(d, key);
+                sp = sp + 1;
+            } else {                                 // OP_DICT_NEW
+                stack[sp] = {};
+                sp = sp + 1;
+            }
+        } else if (op < 43) {
+            // ---- exception handlers and import ----
+            if (op == 40) {                          // OP_PUSH_HANDLER u16
+                let off = code[ip] + code[ip + 1] * 256;
+                ip = ip + 2;
+                let hc = vm["hcount"];
+                if (hc >= HANDLER_MAX) { fail(vm, ip - 3, "too many nested try blocks"); }
+                vm["handlers"][hc] = [fcount - 1, ip + off, sp];
+                vm["hcount"] = hc + 1;
+            } else if (op == 41) {                   // OP_POP_HANDLER
+                let hc = vm["hcount"];
+                if (hc > 0) { vm["hcount"] = hc - 1; }
+            } else {                                 // OP_IMPORT u16
+                let k = code[ip] + code[ip + 1] * 256;
+                ip = ip + 2;
+                let mod = consts[k];
+                if (has(vm["imported"], mod)) {
+                    stack[sp] = nil;                 // already loaded: a module runs once
+                    sp = sp + 1;
+                } else {
+                    vm["imported"][mod] = true;
+                    vm["ip"] = ip - 3;
+                    let modfn = vm_import(vm, mod);
+                    if (modfn == nil) {
+                        return ["fatal", "compile error in imported module '" + mod + "'"];
+                    }
+                    if (fcount >= FRAMES_MAX) { fail(vm, ip - 3, "call stack overflow"); }
+                    frames[fcount - 1][1] = ip;      // where the caller resumes
+                    stack[sp] = modfn;
+                    frames[fcount] = [modfn, 0, sp];
+                    fcount = fcount + 1;
+                    vm["fcount"] = fcount;
+                    base = sp;
+                    sp = sp + 1;
+                    f = modfn;
+                    code = f[3];
+                    consts = f[4];
+                    ip = 0;
+                }
+            }
+        } else if (op == 43) {
+            // ---- OP_SLICE: obj start end -- obj[start:end] ----
+            let e = stack[sp - 1];
+            let s = stack[sp - 2];
+            let obj = stack[sp - 3];
+            sp = sp - 3;
+            let t = __host_type(obj);
+            if (t != "string" and (t != "array" or obj[6] == FN_TAG)) { fail(vm, ip - 1, "slice needs a string or array"); }
+            if ((s != nil and __host_type(s) != "number") or (e != nil and __host_type(e) != "number")) {
+                fail(vm, ip - 1, "slice indices must be numbers");
+            }
+            stack[sp] = obj[s:e];
+            sp = sp + 1;
+        } else if (op == 44) {
+            return ["ok", nil];                      // OP_HALT
+        } else {
+            fail(vm, ip - 1, "unknown opcode " + str(op));
+        }
+    }
+    return ["ok", nil];
+}

@@ -1,0 +1,82 @@
+// dump.nv - canonical bytecode listing.
+//
+// Prints exactly what `nova --dump` (src/chunk.c: chunk_dump_function) prints
+// for the same bytecode, so the two can be diffed.
+
+import "opcodes";
+
+fn spaces(n) {
+    let s = "";
+    for (let i = 0; i < n; i = i + 1) { s = s + " "; }
+    return s;
+}
+
+fn hex2(d) {
+    let digits = "0123456789ABCDEF";
+    return digits[int(d / 16)] + digits[d % 16];
+}
+
+fn quote_string(s) {
+    let out = "\"";
+    let n = len(s);
+    for (let i = 0; i < n; i = i + 1) {
+        let c = char_code(s[i]);
+        if (c == 92) { out = out + "\\\\"; }
+        else if (c == 34) { out = out + "\\\""; }
+        else if (c == 10) { out = out + "\\n"; }
+        else if (c == 13) { out = out + "\\r"; }
+        else if (c == 9) { out = out + "\\t"; }
+        else if (c < 32 or c >= 127) { out = out + "\\x" + hex2(c); }
+        else { out = out + s[i]; }
+    }
+    return out + "\"";
+}
+
+fn dump_fn(f, indent) {
+    let pad = spaces(indent);
+    print(pad + "== fn " + f[1] + " arity " + str(f[2]) + " ==");
+
+    let code = f[3];
+    let n = len(code);
+    let i = 0;
+    while (i < n) {
+        let op = code[i];
+        let size = op_size(op);
+        let line = pad + str(i) + " " + op_name(op);
+        let j = 1;
+        while (j < size) {
+            line = line + " " + str(code[i + j]);
+            j = j + 1;
+        }
+        print(line);
+        i = i + size;
+    }
+
+    let consts = f[4];
+    print(pad + "-- consts " + str(len(consts)) + " --");
+    for (let k = 0; k < len(consts); k = k + 1) {
+        let v = consts[k];
+        let t = __host_type(v);
+        let head = pad + "[" + str(k) + "] ";
+        if (t == "nil") {
+            print(head + "nil");
+        } else if (t == "bool") {
+            if (v) { print(head + "bool true"); }
+            else { print(head + "bool false"); }
+        } else if (t == "number") {
+            print(head + "num " + str(v));
+        } else if (t == "string") {
+            print(head + "str " + quote_string(v));
+        } else if (t == "array") {
+            print(head + "fn " + v[1] + " arity " + str(v[2]));
+            dump_fn(v, indent + 2);
+        } else {
+            print(head + "object");
+        }
+    }
+
+    print(pad + "-- code " + str(n) + " --");
+    print(pad + join(code, " "));
+    print(pad + "-- lines --");
+    print(pad + join(f[5], " "));
+}

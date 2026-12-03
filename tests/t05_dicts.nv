@@ -1,0 +1,49 @@
+// Dictionaries: literals, dot access, subscripting, keys, has, len.
+fn add(a, b) { return a + b; }
+
+let person = {name: "Alice", age: 30, "city": "Berlin"};
+print(person, len(person));
+print(person.name, person["age"], person.city, person.missing);
+person.age = 31;
+person.email = "a@b.c";
+person["x"] = 1;
+print(person, len(person), has(person, "email"), has(person, "nope"));
+
+let ks = keys(person);
+print(len(ks), type(ks));
+let total = 0;
+for (let i = 0; i < len(ks); i = i + 1) {
+    if (ks[i] == "age") { total = total + person[ks[i]]; }
+}
+print(total);
+
+let empty = {};
+print(empty, len(empty), has(empty, "a"));
+let nested = {a: {b: {c: 42}}};
+print(nested.a.b.c, nested["a"]["b"]["c"]);
+
+// Dynamic keys and the odd "nil + 1" concatenation rule.
+let key = "dynamic";
+let d2 = {};
+d2[key] = d2[key] + 1;
+print(d2, d2[key], type(d2[key]));
+
+// Dicts are reference values; a missing key reads as nil but is not added.
+let alias = person;
+alias.nickname = "Al";
+print(person.nickname, has(person, "nickname"), len(alias) == len(person));
+let read_only = person["not there"];
+print(read_only, has(person, "not there"), len(person));
+
+// Values of every type, including nil and functions.
+let mixed = {n: nil, f: add, arr: [1, 2], d: {x: 1}, t: true, num: 1.5};
+print(mixed.n, type(mixed.f), mixed.arr, mixed.d, mixed.t, mixed.num, len(mixed));
+
+// Keys that need quoting.
+let q = {"with space": 1, "": 2, "let": 3, "a.b": 4};
+print(q["with space"], q[""], q["let"], q["a.b"], len(q));
+
+// Assignment through a chain of subscripts.
+let deep = {list: [{v: 1}]};
+deep.list[0].v = 2;
+print(deep);

@@ -1,0 +1,3 @@
+print("go");
+let s = "abc";
+s();

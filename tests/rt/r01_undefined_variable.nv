@@ -1,0 +1,5 @@
+fn g() { return nope + 1; }
+fn f() { return g(); }
+print("before");
+f();
+print("after");

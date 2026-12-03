@@ -1,0 +1,63 @@
+// if / while / for / break / continue
+let i = 0;
+if (i == 0) { print("zero"); } else { print("nonzero"); }
+if (i) { print("truthy"); } else if (i == 0) { print("else-if"); } else { print("else"); }
+
+let sum = 0;
+let j = 0;
+while (j < 10) {
+    j = j + 1;
+    if (j % 2 == 0) { continue; }
+    if (j > 7) { break; }
+    sum = sum + j;
+}
+print(sum, j);
+
+for (let k = 0; k < 5; k = k + 1) { print("k", k); }
+let k2 = 0;
+for (;;) { k2 = k2 + 1; if (k2 == 3) { break; } }
+print("k2", k2);
+for (let m = 10; m > 7; m = m - 1) print("m", m);
+for (let q = 0; q < 3;) { q = q + 1; if (q == 3) { print("q", q); } }
+// q is scoped to the loop and is not visible here.
+let q = "outer q";
+print(q);
+
+for (let y = 0; y < 3; y = y + 1) {
+    for (let z = 0; z < 3; z = z + 1) {
+        if (z == 2) { break; }
+        if (y == 1) { continue; }
+        print(y, z);
+    }
+}
+
+// A break in an outer loop that comes before an inner loop.
+let count = 0;
+while (true) {
+    count = count + 1;
+    if (count == 2) { break; }
+    while (true) { break; }
+}
+print("count", count);
+
+// Locals declared inside a loop body are popped by break/continue.
+let w = 0;
+while (w < 3) {
+    let doubled = w * 2;
+    w = w + 1;
+    if (doubled == 2) { continue; }
+    print("doubled", doubled);
+}
+
+// for with a step clause: continue must run the step.
+let steps = 0;
+for (let s = 0; s < 5; s = s + 1) {
+    if (s == 2) { continue; }
+    steps = steps + 1;
+}
+print("steps", steps);
+
+// Empty and single-statement bodies.
+while (false) print("never");
+for (let e = 0; e < 3; e = e + 1) { }
+print("end");

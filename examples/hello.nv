@@ -1,0 +1,3 @@
+// Hello World in Nova (from-scratch C version!)
+print("Hello from Nova 🪐");
+print("Written in pure C, zero dependencies.");

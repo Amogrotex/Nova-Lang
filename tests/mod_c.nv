@@ -1,0 +1,3 @@
+print("loading mod_c");
+let c_value = 99;
+fn helper_from_c(n) { return n * c_value; }

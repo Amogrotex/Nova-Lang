@@ -1,0 +1,8 @@
+// ANSI colors in Nova
+print(bold("=== Colors demo ==="));
+print(red("This is red"));
+print(green("This is green"));
+print(yellow("This is yellow"));
+print(blue("This is blue"));
+print(bold("bold text"));
+print("mix: " + red(red("error")) + " / " + green(green("ok")));

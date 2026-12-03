@@ -1,0 +1,28 @@
+// Error handling with try/catch in Nova
+
+fn divide(a, b) {
+    if (b == 0) {
+        error("cannot divide by zero");
+    }
+    return a / b;
+}
+
+// Catching an error
+try {
+    let result = divide(10, 0);
+    print("never reaches here:", result);
+} catch (err) {
+    print(red("✗ Caught error: " + err));
+}
+
+// Program continues after catch
+print(green("✓ Program continues after catch"));
+
+// When no error occurs, catch block is skipped
+try {
+    print("10 / 2 =", divide(10, 2));
+} catch (err) {
+    print("should not see this:", err);
+}
+
+print("done!");

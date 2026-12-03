@@ -1,0 +1,7 @@
+// File I/O in Nova
+let data = "Hello, file!\nWritten from Nova 🪐\n";
+write_file("/tmp/nova_hello.txt", data);
+
+let read_back = read_file("/tmp/nova_hello.txt");
+print("Read back:");
+print(read_back);

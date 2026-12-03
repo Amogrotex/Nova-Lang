@@ -1,0 +1,3 @@
+// len() on a function value.
+fn f() { return 1; }
+print(len(f));

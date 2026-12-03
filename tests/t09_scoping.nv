@@ -1,0 +1,61 @@
+// Globals vs locals, block scopes, shadowing.
+let g = "global";
+fn show() { return g; }
+print(show(), g);
+{
+    let g = "block";
+    print(g);
+}
+print(g);
+if (true) {
+    let a = 1;
+    let b = 2;
+    print(a + b);
+}
+let x = 1;
+if (true) {
+    let x = 2;
+    print(x);
+    if (true) { let x = 3; print(x); }
+    print(x);
+}
+print(x);
+for (let i = 0; i < 2; i = i + 1) { let t = i * 10; print(t); }
+fn shadow(g) { let h = g + "!"; return h; }
+print(shadow("param"), g);
+let n = 5;
+fn uses_global() { n = n + 1; return n; }
+print(uses_global(), uses_global(), n);
+let uninit;
+print(uninit, type(uninit));
+let nil_val = nil;
+print(nil_val == nil);
+
+// A for-loop variable declared without a value starts as nil.
+for (let i; i == nil; i = 1) { print("nil init", i); }
+fn nil_init_in_fn() {
+    for (let j; j == nil; j = 2) { print("nil init in fn", j); }
+}
+nil_init_in_fn();
+
+// Reading a local in its own initializer is a compile error, but reading an
+// existing global of the same name at top level is fine.
+let dup = 1;
+let dup = dup + 1;
+print(dup);
+
+// Blocks inside functions.
+fn blocks() {
+    let out = [];
+    let i = 0;
+    while (i < 3) {
+        let sq = i * i;
+        if (sq > 0) {
+            let label = "sq=" + sq;
+            out.push(label);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+print(blocks());

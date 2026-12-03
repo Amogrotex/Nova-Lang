@@ -1,0 +1,9 @@
+// Imports: each module runs once, globals are shared, nested imports work.
+import "mod_a";
+import "mod_b";
+import "mod_a";   // already loaded: must not run again
+print("main", shared, add(2, 3), MOD_A_LOADED, MOD_B_LOADED);
+bump();
+bump();
+print(shared, counter);
+print(helper_from_c(5));

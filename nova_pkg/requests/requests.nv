@@ -1,0 +1,201 @@
+// requests.nv - HTTP client for Nova, inspired by Python's requests
+// Uses curl under the hood.
+//
+// Public API:
+//   get(url, headers, timeout)
+//   post(url, body, headers, timeout)
+//   put(url, body, headers, timeout)
+//   delete(url, headers, timeout)
+//   post_json(url, json_str, headers, timeout)
+//
+// Each returns a dict: { status: int, ok: bool, body: string, headers: dict }
+
+// ---------------- Internal helpers ----------------
+
+fn _find_char(s, ch) {
+    let n = len(s);
+    let target = char_code(ch);
+    for (let i = 0; i < n; i = i + 1) {
+        if (char_code(s[i]) == target) { return i; }
+    }
+    return -1;
+}
+
+fn _substr(s, start, end) {
+    let n = len(s);
+    if (end < 0) { end = n; }
+    if (start < 0) { start = 0; }
+    if (end > n) { end = n; }
+    let out = "";
+    for (let i = start; i < end; i = i + 1) { out = out + s[i]; }
+    return out;
+}
+
+fn _split_char(s, delim) {
+    let result = [];
+    let n = len(s);
+    let start = 0;
+    let dcode = char_code(delim);
+    for (let i = 0; i < n; i = i + 1) {
+        if (char_code(s[i]) == dcode) {
+            let part = "";
+            for (let j = start; j < i; j = j + 1) { part = part + s[j]; }
+            result = result + [part];
+            start = i + 1;
+        }
+    }
+    let tail = "";
+    for (let j = start; j < n; j = j + 1) { tail = tail + s[j]; }
+    result = result + [tail];
+    return result;
+}
+
+fn _trim(s) {
+    let n = len(s);
+    let start = 0;
+    let end = n;
+    while (start < end) {
+        let c = char_code(s[start]);
+        if (c == 32 or c == 9 or c == 10 or c == 13) { start = start + 1; }
+        else { break; }
+    }
+    while (end > start) {
+        let c = char_code(s[end - 1]);
+        if (c == 32 or c == 9 or c == 10 or c == 13) { end = end - 1; }
+        else { break; }
+    }
+    return _substr(s, start, end);
+}
+
+fn _lower(s) {
+    let out = "";
+    let n = len(s);
+    for (let i = 0; i < n; i = i + 1) {
+        let c = char_code(s[i]);
+        if (c >= 65 and c <= 90) { out = out + char_from(c + 32); }
+        else { out = out + s[i]; }
+    }
+    return out;
+}
+
+fn _shell_escape(s) {
+    let out = "'";
+    let n = len(s);
+    for (let i = 0; i < n; i = i + 1) {
+        if (s[i] == "'") { out = out + "'\\''"; }
+        else { out = out + s[i]; }
+    }
+    out = out + "'";
+    return out;
+}
+
+fn _build_headers(headers) {
+    if (headers == nil) { return ""; }
+    let out = "";
+    let ks = keys(headers);
+    let n = len(ks);
+    for (let i = 0; i < n; i = i + 1) {
+        let k = ks[i];
+        let v = headers[k];
+        out = out + " -H " + _shell_escape(k + ": " + v);
+    }
+    return out;
+}
+
+fn _parse_headers(raw) {
+    let h = {};
+    let lines = _split_char(raw, "\n");
+    let n = len(lines);
+    for (let i = 0; i < n; i = i + 1) {
+        let line = _trim(lines[i]);
+        if (len(line) == 0) { continue; }
+        if (_substr(line, 0, 5) == "HTTP/") { continue; }
+        let colon = _find_char(line, ":");
+        if (colon > 0) {
+            let k = _lower(_trim(_substr(line, 0, colon)));
+            let v = _trim(_substr(line, colon + 1, -1));
+            h[k] = v;
+        }
+    }
+    return h;
+}
+
+fn _read_file(path) {
+    return shell("cat " + _shell_escape(path));
+}
+
+// ---------------- Internal HTTP core ----------------
+
+fn _request(method, url, body, headers, timeout) {
+    let tmpfile = _trim(shell("mktemp /tmp/nova_http.XXXXXX"));
+    let hdrfile = _trim(shell("mktemp /tmp/nova_hdr.XXXXXX"));
+    let bodyfile = "";
+
+    let timeout_str = "";
+    if (timeout != nil) { timeout_str = " --max-time " + timeout; }
+
+    let header_args = _build_headers(headers);
+
+    let body_args = "";
+    if (body != nil and method != "GET" and method != "HEAD") {
+        bodyfile = _trim(shell("mktemp /tmp/nova_body.XXXXXX"));
+        shell("printf %s " + _shell_escape(body) + " > " + _shell_escape(bodyfile));
+        body_args = " --data-binary @" + _shell_escape(bodyfile);
+    }
+
+    let cmd = "curl -sSL -D " + _shell_escape(hdrfile) +
+              " -o " + _shell_escape(tmpfile) +
+              " -w '%{http_code}'" +
+              timeout_str +
+              header_args +
+              body_args +
+              " -X " + _shell_escape(method) +
+              " " + _shell_escape(url) + " 2>&1";
+    let status = num(_trim(shell(cmd)));
+    let resp_body = _read_file(tmpfile);
+    let resp_headers = _parse_headers(_read_file(hdrfile));
+
+    let clean_cmd = "rm -f " + _shell_escape(tmpfile) + " " + _shell_escape(hdrfile);
+    if (bodyfile != "") { clean_cmd = clean_cmd + " " + _shell_escape(bodyfile); }
+    shell(clean_cmd);
+
+    let ok = false;
+    if (status >= 200 and status < 300) { ok = true; }
+
+    return {
+        "status": status,
+        "ok": ok,
+        "body": resp_body,
+        "headers": resp_headers
+    };
+}
+
+// ---------------- Public API ----------------
+
+fn get(url, headers, timeout) {
+    return _request("GET", url, nil, headers, timeout);
+}
+
+fn post(url, body, headers, timeout) {
+    return _request("POST", url, body, headers, timeout);
+}
+
+fn put(url, body, headers, timeout) {
+    return _request("PUT", url, body, headers, timeout);
+}
+
+fn delete(url, headers, timeout) {
+    return _request("DELETE", url, nil, headers, timeout);
+}
+
+fn post_json(url, json_str, headers, timeout) {
+    let h = {};
+    if (headers != nil) {
+        let ks = keys(headers);
+        for (let i = 0; i < len(ks); i = i + 1) {
+            h[ks[i]] = headers[ks[i]];
+        }
+    }
+    h["Content-Type"] = "application/json";
+    return _request("POST", url, json_str, h, timeout);
+}

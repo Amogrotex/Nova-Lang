@@ -1,0 +1,14 @@
+// loop.nv - tight counted loop: arithmetic and branching.
+//   nova bench/loop.nv [n]        (default 5000000)
+let n = 5000000;
+let a = args();
+if (len(a) > 2) { n = num(a[2]); }
+
+let t0 = clock();
+let s = 0;
+for (let i = 0; i < n; i = i + 1) {
+    s = (s + i * i) % 1000000007;
+}
+let t1 = clock();
+print("result:", s);
+print("time:", t1 - t0);

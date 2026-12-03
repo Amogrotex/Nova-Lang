@@ -1,0 +1,31 @@
+// Cached hashes: equal-but-distinct strings, FNV-1a collisions and resizing.
+let d = {};
+let key1 = "WT8DibjKQt";
+let key2 = "Rcd4SgHPDi"; // both hash to 0xea7b3deb
+assert(key1 != key2);
+d[key1] = 17;
+d[key2] = 29;
+d[""] = 5;
+assert(d[key1] == 17);
+assert(d[key2] == 29);
+assert(d[""] == 5);
+let rebuilt = "WT8Dib" + "jKQt";
+assert(rebuilt == key1);
+assert(d[rebuilt] == 17);
+d[rebuilt] = 42;
+assert(d[key1] == 42);
+assert(len(d) == 3);
+for (let i = 0; i < 1000; i = i + 1) {
+    d["item-" + str(i)] = i;
+}
+assert(len(d) == 1003);
+assert(d["item-999"] == 999);
+assert(d[key1] == 42);
+assert(d[key2] == 29);
+assert(d[""] == 5);
+let hash_global_name = 123;
+fn read_hash_global() { return hash_global_name; }
+assert(read_hash_global() == 123);
+hash_global_name = 456;
+assert(read_hash_global() == 456);
+print("string hash correctness: ok");

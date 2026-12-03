@@ -1,0 +1,7 @@
+print("loading mod_a");
+let MOD_A_LOADED = true;
+let shared = 10;
+let counter = 0;
+fn add(a, b) { return a + b; }
+import "mod_c";
+print("mod_a sees mod_c:", c_value);

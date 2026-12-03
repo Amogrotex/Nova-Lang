@@ -1,0 +1,118 @@
+# Nova vs Python — benchmark results
+
+Snapshot from 2026-12-03, after three optimizations (see "What changed").
+Reproduce with `bench/run_bench.sh` (add `--selfhost` for the Nova-in-Nova VM,
+`--runs N` for more repetitions).
+
+- Nova v0.1.0 (C VM, `-O2`), CPython 3.13.18
+- Intel Xeon 2.60 GHz, 2 vCPU, Linux
+- Best of 5 runs; times are measured inside each program (`clock()` in Nova,
+  `time.perf_counter()` in Python); every benchmark checks that both languages
+  print the same result.
+
+## Nova (C VM) vs CPython, default sizes
+
+| benchmark | what it does | Nova | Python | Nova / Python |
+|-----------|--------------|------|--------|---------------|
+| `fib`     | `fib(30)`, recursive | 0.167 s | 0.114 s | 1.46x |
+| `calls`   | 5,000,000 calls of `add3(a, b, c)` in a loop | 0.677 s | 0.892 s | 0.76x |
+| `loop`    | 5,000,000 iterations of `s = (s + i*i) % p` | 0.415 s | 0.847 s | 0.49x |
+| `sieve`   | primes up to 2,000,000 (array reads/writes) | 0.839 s | 0.800 s | 1.05x |
+| `array`   | push 2,000,000 numbers, then sum them by index | 0.348 s | 0.440 s | 0.79x |
+| `dict`    | 500,000 inserts, then 500,000 lookups | 0.487 s | 0.498 s | 0.98x |
+| `strings` | scan 1,000,000 characters, count two of them | 0.156 s | 0.087 s | 1.79x |
+| `startup` | run `print(1)` 20 times, per run | 0.0016 s | 0.0190 s | 0.08x |
+
+Below 1.00 means Nova is faster. Nova is in the same range as CPython 3.13:
+clearly ahead on tight loops and plain calls, level on arrays and dictionaries,
+behind on recursion and string scanning, and about 12x quicker to start.
+
+The Python versions are written the way a Python programmer would write them
+(`for i in range(n)`, `list.append`, `"".join`), which is the fastest plain
+Python for these tasks; Nova has no `for … in`, so its loops count by hand.
+
+## Nova-in-Nova VM (stage 1) vs the C VM
+
+`selfhost/main.nv` running on the C VM, at reduced sizes, one run each:
+
+| benchmark | size | C VM | Nova-in-Nova | Python | Nova-in-Nova / C VM |
+|-----------|------|------|--------------|--------|---------------------|
+| `fib`     | 24 | 0.0105 s | 0.505 s | 0.0068 s | 48x |
+| `calls`   | 200,000 | 0.0424 s | 1.649 s | 0.0488 s | 39x |
+| `loop`    | 200,000 | 0.0283 s | 1.004 s | 0.0333 s | 36x |
+| `sieve`   | 100,000 | 0.0293 s | 1.422 s | 0.0395 s | 49x |
+| `array`   | 100,000 | 0.0191 s | 0.854 s | 0.0222 s | 45x |
+| `dict`    | 50,000 | 0.0386 s | 0.674 s | 0.0340 s | 17x |
+| `strings` | 50,000 | 0.0078 s | 0.363 s | 0.0045 s | 46x |
+
+The self-hosted VM is correct but 17–49x slower than the C VM, so it is not
+usable for heavy work yet.
+
+## What changed
+
+Three optimizations, all behaviour-preserving (differential suite 103/103,
+`--deep` 106/106):
+
+1. **Single-character string cache in the C VM.** `s[i]` used to allocate a new
+   one-character string on every access. The VM now creates each of the 256
+   one-byte strings once (`vm_char_string` in `src/vm.c`) and reuses it for
+   string indexing, one-character slices and `char_from()`. `strings` went from
+   0.217 s to 0.156 s (2.63x → 1.79x against Python).
+2. **Value constructors and comparisons inlined.** `nova_nil`, `nova_bool`,
+   `nova_num`, `nova_obj_val`, `nova_is_truthy` and `nova_val_equal` are now
+   `static inline` in `include/value.h`; the dispatch loop no longer makes a
+   call for every pushed constant or comparison. `loop` 0.525 s → 0.415 s,
+   `array` 0.415 s → 0.348 s, `calls` 0.744 s → 0.677 s.
+3. **Nova-in-Nova dispatch.** The interpreter no longer writes `vm["ip"]` on
+   every instruction, builtin handles are module-level constants instead of
+   dictionary lookups, function values are recognised by a tag element
+   (`FN_TAG`) instead of a type probe, and the opcode tests are grouped by
+   range. The Nova-in-Nova VM is 1.4–1.7x faster on every benchmark
+   (for example `fib` 0.867 s → 0.505 s, `sieve` 2.332 s → 1.422 s).
+
+## Why the slow cases are slow
+
+- **`strings`**: the allocation per character is gone (see above). What remains
+  is one bytecode instruction per loop step plus two content comparisons per
+  character, where CPython iterates the string in C and compares interned
+  one-character strings by pointer.
+- **`sieve`**: there is no way to create a pre-filled array in Nova, so the
+  flags are built with two million `push` calls, while Python does
+  `[1] * (n + 1)` in one C-level step. The marking loop itself is on par.
+- **`fib`**: a Nova call pushes a frame of three values and does an arity
+  check; CPython 3.13 inlines Python-to-Python calls.
+- **Nova-in-Nova VM**: each value it handles is still a host array, dictionary
+  or string, and each guest instruction costs several host instructions. The
+  dispatch changes removed a good part of that overhead, not the underlying
+  interpretive cost.
+
+## Follow-up: cached immutable string hashes (2026-12-03)
+
+`ObjString` now stores its FNV-1a hash on construction. Dictionary and global
+lookup reuse that hash and still compare bytes when hashes match. This adds a
+32-bit field (plus possible structure padding) per string and hashes strings
+that may never be used as keys.
+
+Measured on this environment against the saved pre-change executable: **seven
+interleaved runs per workload, median internal timing**, matching checksums.
+The global lookup case repeatedly reads a deliberately long identifier
+(`bench/global_lookup.nv`), so its result is not a general speedup for all
+Nova programs. The others are existing default-size benchmarks.
+
+| workload | before | after | after / before |
+|---|---:|---:|---:|
+| repeated long global lookup | 0.336872 s | 0.158461 s | 0.470 |
+| dict | 0.505345 s | 0.487896 s | 0.965 |
+| strings | 0.162742 s | 0.138128 s | 0.849 |
+| fib | 0.172907 s | 0.167484 s | 0.969 |
+
+The larger global-lookup improvement is expected from avoiding repeated hashing
+of that long name; smaller differences may include noise and machine effects.
+The earlier Python comparison above predates this optimization. Also ran the
+full benchmark suite after the change; its separate best-of-five results are
+not directly interchangeable with the interleaved median comparison.
+
+Correctness: `tests/t13_string_hash.nv` exercises equal strings, empty keys,
+resizing, global access and an actual FNV-1a collision; the C unit test
+`tests/string_hash_unit.c` checks exact cached hash values and collision,
+update and delete behavior. The latter runs as part of `tests/run_tests.sh`.

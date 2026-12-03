@@ -1,0 +1,23 @@
+// sieve.nv - Sieve of Eratosthenes: array reads and writes.
+//   nova bench/sieve.nv [n]        (default 2000000)
+let n = 2000000;
+let a = args();
+if (len(a) > 2) { n = num(a[2]); }
+
+let t0 = clock();
+let flags = [];
+for (let i = 0; i <= n; i = i + 1) { flags.push(1); }
+let count = 0;
+for (let i = 2; i <= n; i = i + 1) {
+    if (flags[i] == 1) {
+        count = count + 1;
+        let j = i * i;
+        while (j <= n) {
+            flags[j] = 0;
+            j = j + i;
+        }
+    }
+}
+let t1 = clock();
+print("result:", count);
+print("time:", t1 - t0);

@@ -1,0 +1,100 @@
+// try / catch: nesting, functions, loops, break / continue / return, handler lifetime.
+fn divide(a, b) {
+    if (b == 0) { error("cannot divide by zero"); }
+    return a / b;
+}
+
+// Basic catch and no-catch paths.
+try { print(divide(10, 0)); } catch (e) { print("caught:", e); }
+try { print(divide(10, 2)); } catch (e) { print("not caught:", e); }
+
+// A runtime error raised by an operator.
+try { let x = "a" - 1; } catch (e) { print("op:", e); }
+
+// Nested try: the inner handler wins, then the rethrow reaches the outer one.
+try {
+    try { error("inner"); } catch (e) { print("inner caught:", e); error("rethrown"); }
+} catch (e) { print("outer caught:", e); }
+
+// try inside a function, error raised in a callee.
+fn risky(n) { if (n < 0) { error("negative"); } return n; }
+fn safe(n) { try { return risky(n) * 2; } catch (e) { return -1; } }
+print(safe(5), safe(-5));
+
+// try inside a loop with continue and break.
+let i = 0;
+while (i < 6) {
+    i = i + 1;
+    try {
+        if (i == 2) { continue; }
+        if (i == 4) { break; }
+        if (i == 3) { error("three"); }
+        print("body", i);
+    } catch (e) {
+        print("loop caught:", e);
+    }
+}
+print("after loop", i);
+
+// The loop's handlers must be gone: this error has to reach the outer try.
+try { error("boom"); } catch (e) { print("outer caught:", e); }
+
+// A handler outside the loop must survive a break inside the loop.
+try {
+    let j = 0;
+    while (true) {
+        j = j + 1;
+        try { break; } catch (e) { print("never"); }
+    }
+    print("j", j);
+    error("after break");
+} catch (e) { print("survived:", e); }
+
+// return inside try.
+fn f() { try { return 1; } catch (e) { return 2; } }
+print(f());
+fn g() { try { error("x"); } catch (e) { return "caught in g"; } return "no"; }
+print(g());
+// A handler from a frame that already returned must not catch later errors.
+try { error("later"); } catch (e) { print("later caught:", e); }
+
+// An error raised inside a catch block propagates outward.
+try {
+    try { error("first"); } catch (e) { error("second"); }
+} catch (e) { print("second caught:", e); }
+
+// The catch variable is an ordinary local.
+try { error("val"); } catch (err) { let msg = "[" + err + "]"; print(msg); }
+
+// assert.
+try { assert(false, "assert msg"); } catch (e) { print("assert:", e); }
+try { assert(1 == 2); } catch (e) { print("assert2:", e); }
+assert(true);
+
+// try at top level with locals, and a for loop inside a try.
+try {
+    let a = 1;
+    let b = 2;
+    for (let k = 0; k < 3; k = k + 1) {
+        if (k == 2) { error("k is two"); }
+        print(a + b + k);
+    }
+} catch (e) { print("top:", e); }
+
+// Many nested try blocks (the VM allows 64 handlers).
+let depth = 0;
+try {
+    try {
+        try {
+            try { error("deep"); } catch (e) { depth = depth + 1; }
+        } catch (e) { depth = depth + 10; }
+    } catch (e) { depth = depth + 100; }
+} catch (e) { depth = depth + 1000; }
+print("depth", depth);
+
+// Errors thrown from deep inside a call chain unwind to the right handler.
+fn level3() { error("from level3"); }
+fn level2() { return level3(); }
+fn level1() { try { return level2(); } catch (e) { return "handled " + e; } }
+print(level1());
+print("done");

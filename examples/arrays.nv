@@ -1,0 +1,16 @@
+// Arrays
+let a = [1, 2, 3, 4, 5];
+print("a =", a);
+print("a[0] =", a[0]);
+print("len(a) =", len(a));
+
+a.push(6);
+print("after push:", a);
+
+a[2] = 42;
+print("after a[2]=42:", a);
+
+// for loop over range
+for (let i = 0; i < a.len; i = i + 1) {
+    print("  a[" + i + "] =", a[i]);
+}

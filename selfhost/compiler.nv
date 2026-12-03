@@ -1,0 +1,986 @@
+// compiler.nv - Nova's parser and bytecode compiler, written in Nova.
+//
+// A direct translation of src/compiler.c: recursive descent for statements,
+// Pratt parsing for expressions, single pass straight to bytecode. It emits
+// exactly the same bytes as the C compiler for the same source (the test
+// suite diffs the two), which is what lets Nova compile itself.
+//
+// A compiled function is an array:
+//     ["fn", name, arity, code, consts, lines, FN_TAG]
+// where code is an array of byte values and consts holds numbers, strings and
+// nested functions.
+//
+// Parser state lives in globals (the C version uses a static struct):
+//   P       dict: tokens, pos, prev, cur, panic, had_error, file, current
+//   SRC     the source text
+//   LINE    line of the last consumed token (stamped on every emitted byte)
+//   CODE / CONSTS / LINES   the chunk being written
+//   RULES   Pratt parse table, indexed by token kind
+
+import "opcodes";
+import "lexer";
+
+let PREC_NONE = 0;
+let PREC_ASSIGN = 1;
+let PREC_OR = 2;
+let PREC_AND = 3;
+let PREC_EQUALITY = 4;
+let PREC_COMPARE = 5;
+let PREC_TERM = 6;
+let PREC_FACTOR = 7;
+let PREC_UNARY = 8;
+let PREC_CALL = 9;
+let PREC_PRIMARY = 10;
+
+let FN_SCRIPT = 0;
+let FN_FUNCTION = 1;
+
+let MAX_LOCALS = 256;
+
+let P = nil;
+let SRC = "";
+let LINE = 0;
+let CODE = nil;
+let CONSTS = nil;
+let LINES = nil;
+let RULES = nil;
+
+// ---------------------------------------------------------------- errors
+
+fn compile_error_at(t, msg) {
+    if (P["panic"]) { return; }
+    P["panic"] = true;
+    P["had_error"] = true;
+    if (t == nil) {
+        print(P["file"] + ": Error: " + msg);
+    } else {
+        print(P["file"] + ":" + str(t[3]) + ": Error: " + msg);
+    }
+}
+
+fn compile_error(msg) { compile_error_at(P["prev"], msg); }
+fn compile_error_at_cur(msg) { compile_error_at(P["cur"], msg); }
+
+// --------------------------------------------------------- token helpers
+
+fn next_token() {
+    let toks = P["tokens"];
+    let pos = P["pos"];
+    P["pos"] = pos + 1;
+    if (pos < len(toks)) { return toks[pos]; }
+    return [TOK_EOF, len(SRC), 0, LINE, 1, 0, ""];
+}
+
+fn advance() {
+    P["prev"] = P["cur"];
+    while (true) {
+        let t = next_token();
+        P["cur"] = t;
+        if (t[0] != TOK_ERROR) { break; }
+        compile_error_at_cur(t[6]);
+    }
+    if (P["prev"] != nil) { LINE = P["prev"][3]; }
+}
+
+fn check(k) { return P["cur"][0] == k; }
+
+fn match(k) {
+    if (!check(k)) { return false; }
+    advance();
+    return true;
+}
+
+fn consume(k, msg) {
+    if (P["cur"][0] == k) { advance(); return; }
+    compile_error_at_cur(msg);
+}
+
+// ---------------------------------------------------------- chunk output
+
+fn lo(w) { return w % 256; }
+fn hi(w) { return int(w / 256) % 256; }
+
+fn emit(b) {
+    CODE.push(b);
+    LINES.push(LINE);
+}
+
+fn emit_u16(w) {
+    emit(lo(w));
+    emit(hi(w));
+}
+
+fn add_constant(v) {
+    CONSTS.push(v);
+    return len(CONSTS) - 1;
+}
+
+fn emit_const(v) {
+    emit(OP_CONSTANT);
+    emit_u16(add_constant(v));
+}
+
+fn identifier_const(name) {
+    return add_constant(SRC[name[1] : name[1] + name[2]]);
+}
+
+fn emit_loop(loop_start) {
+    emit(OP_LOOP);
+    let off = len(CODE) - loop_start + 2;
+    if (off > 65535) { compile_error("loop body too large"); off = 0; }
+    emit_u16(off);
+}
+
+fn emit_jump(op) {
+    emit(op);
+    emit_u16(65535);
+    return len(CODE) - 2;
+}
+
+fn patch_jump(off) {
+    let jump = len(CODE) - off - 2;
+    if (jump > 65535) { compile_error("jump too far"); }
+    CODE[off] = lo(jump);
+    CODE[off + 1] = hi(jump);
+}
+
+fn emit_return() {
+    emit(OP_NIL);
+    emit(OP_RETURN_1);
+}
+
+// ------------------------------------------------------ compiler / scope
+
+// A local is [name_start, name_length, depth]; depth -1 = not initialized yet.
+fn compiler_init(enclosing, fntype, name) {
+    let c = {};
+    c["enclosing"] = enclosing;
+    let f = ["fn", name, 0, [], [], [], FN_TAG];
+    c["fn"] = f;
+    c["fntype"] = fntype;
+    c["locals"] = [[0, 0, 0]];     // slot 0 is the callee, reserved by the VM
+    c["local_count"] = 1;
+    c["scope_depth"] = 0;
+    c["breaks"] = [];
+    c["break_count"] = 0;
+    c["loop_start"] = -1;
+    c["loop_scope_depth"] = 0;
+    c["loop_try_depth"] = 0;
+    c["try_depth"] = 0;
+    P["current"] = c;
+    CODE = f[3];
+    CONSTS = f[4];
+    LINES = f[5];
+}
+
+fn compiler_end() {
+    emit_return();
+    let c = P["current"];
+    let f = c["fn"];
+    let e = c["enclosing"];
+    P["current"] = e;
+    if (e != nil) {
+        let ef = e["fn"];
+        CODE = ef[3];
+        CONSTS = ef[4];
+        LINES = ef[5];
+    }
+    return f;
+}
+
+fn begin_scope() {
+    let c = P["current"];
+    c["scope_depth"] = c["scope_depth"] + 1;
+}
+
+fn end_scope() {
+    let c = P["current"];
+    c["scope_depth"] = c["scope_depth"] - 1;
+    while (c["local_count"] > 0 and c["locals"][c["local_count"] - 1][2] > c["scope_depth"]) {
+        emit(OP_POP);
+        c["local_count"] = c["local_count"] - 1;
+    }
+}
+
+fn ident_eq(local, name) {
+    if (local[1] != name[2]) { return false; }
+    return SRC[local[0] : local[0] + local[1]] == SRC[name[1] : name[1] + name[2]];
+}
+
+fn resolve_local(c, name) {
+    let locals = c["locals"];
+    let i = c["local_count"] - 1;
+    while (i >= 0) {
+        let l = locals[i];
+        if (ident_eq(l, name)) {
+            if (l[2] == -1) { compile_error("can't read local in its own initializer"); }
+            return i;
+        }
+        i = i - 1;
+    }
+    return -1;
+}
+
+fn add_local(name) {
+    let c = P["current"];
+    let count = c["local_count"];
+    if (count >= MAX_LOCALS) { compile_error_at_cur("too many locals in function"); return; }
+    c["locals"][count] = [name[1], name[2], -1];
+    c["local_count"] = count + 1;
+}
+
+// True in the outermost scope of the top-level script, where names are globals.
+fn in_global_scope() {
+    let c = P["current"];
+    return c["fntype"] == FN_SCRIPT and c["scope_depth"] == 0;
+}
+
+fn declare_local() {
+    if (in_global_scope()) { return; }
+    let name = P["prev"];
+    let c = P["current"];
+    let depth = c["scope_depth"];
+    let locals = c["locals"];
+    let i = c["local_count"] - 1;
+    while (i >= 0) {
+        let l = locals[i];
+        if (l[2] != -1 and l[2] < depth) { break; }
+        if (ident_eq(l, name)) { compile_error("variable with this name already declared in this scope"); }
+        i = i - 1;
+    }
+    add_local(name);
+}
+
+fn declare_define_variable() {
+    declare_local();
+    if (!in_global_scope()) { return 0; }
+    return identifier_const(P["prev"]);
+}
+
+fn mark_local_initialized() {
+    if (in_global_scope()) { return; }
+    let c = P["current"];
+    c["locals"][c["local_count"] - 1][2] = c["scope_depth"];
+}
+
+fn define_variable(g) {
+    if (!in_global_scope()) { mark_local_initialized(); return; }
+    emit(OP_DEF_GLOBAL);
+    emit_u16(g);
+}
+
+// ------------------------------------------------------------ expressions
+
+fn parse_precedence(p) {
+    advance();
+    let prefix = RULES[P["prev"][0]][0];
+    if (prefix == nil) { compile_error("expected expression"); return; }
+    let can_assign = p <= PREC_ASSIGN;
+    prefix(can_assign);
+    while (p <= RULES[P["cur"][0]][2]) {
+        advance();
+        let infix = RULES[P["prev"][0]][1];
+        infix(can_assign);
+    }
+}
+
+fn expression() { parse_precedence(PREC_ASSIGN); }
+
+fn number_literal(can_assign) {
+    emit_const(P["prev"][5]);
+}
+
+fn literal(can_assign) {
+    let k = P["prev"][0];
+    if (k == TOK_TRUE) { emit(OP_TRUE); }
+    else if (k == TOK_FALSE) { emit(OP_FALSE); }
+    else if (k == TOK_NIL) { emit(OP_NIL); }
+}
+
+fn string_literal(can_assign) {
+    let t = P["prev"];
+    let raw = SRC[t[1] + 1 : t[1] + t[2] - 1];    // drop the quotes
+    let out = "";
+    let i = 0;
+    let n = len(raw);
+    while (i < n) {
+        let ch = raw[i];
+        if (ch == "\\" and i + 1 < n) {
+            i = i + 1;
+            let nx = raw[i];
+            if (nx == "n") { out = out + "\n"; }
+            else if (nx == "t") { out = out + "\t"; }
+            else if (nx == "r") { out = out + "\r"; }
+            else if (nx == "0") { out = out + char_from(0); }
+            else if (nx == "\\") { out = out + "\\"; }
+            else if (nx == "\"") { out = out + "\""; }
+            else { out = out + nx; }
+        } else {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    emit_const(out);
+}
+
+fn grouping(can_assign) {
+    expression();
+    consume(TOK_RPAREN, "expected ')' after expression");
+}
+
+fn unary(can_assign) {
+    let op = P["prev"][0];
+    parse_precedence(PREC_UNARY);
+    if (op == TOK_MINUS) { emit(OP_NEGATE); }
+    else if (op == TOK_BANG) { emit(OP_NOT); }
+}
+
+fn binary(can_assign) {
+    let op = P["prev"][0];
+    parse_precedence(RULES[op][2] + 1);
+    if (op == TOK_PLUS) { emit(OP_ADD); }
+    else if (op == TOK_MINUS) { emit(OP_SUB); }
+    else if (op == TOK_STAR) { emit(OP_MUL); }
+    else if (op == TOK_SLASH) { emit(OP_DIV); }
+    else if (op == TOK_PERCENT) { emit(OP_MOD); }
+    else if (op == TOK_EQ) { emit(OP_EQ); }
+    else if (op == TOK_NEQ) { emit(OP_NEQ); }
+    else if (op == TOK_LT) { emit(OP_LT); }
+    else if (op == TOK_GT) { emit(OP_GT); }
+    else if (op == TOK_LTE) { emit(OP_LTE); }
+    else if (op == TOK_GTE) { emit(OP_GTE); }
+}
+
+// Short-circuit: the left operand stays on the stack as the result.
+fn logical_and(can_assign) {
+    let jf = emit_jump(OP_JUMP_IF_FALSE);
+    emit(OP_POP);
+    parse_precedence(PREC_AND);
+    patch_jump(jf);
+}
+
+fn logical_or(can_assign) {
+    let jt = emit_jump(OP_JUMP_IF_TRUE);
+    emit(OP_POP);
+    parse_precedence(PREC_OR);
+    patch_jump(jt);
+}
+
+fn array_literal(can_assign) {
+    let count = 0;
+    if (!check(TOK_RBRACKET)) {
+        while (true) {
+            expression();
+            if (count == 255) { compile_error("array literal too large"); break; }
+            count = count + 1;
+            if (!match(TOK_COMMA)) { break; }
+        }
+    }
+    consume(TOK_RBRACKET, "expected ']' after array elements");
+    emit(OP_ARRAY_NEW);
+    emit(count);
+}
+
+fn dict_literal(can_assign) {
+    emit(OP_DICT_NEW);
+    if (!check(TOK_RBRACE)) {
+        while (true) {
+            // A bare identifier key is taken as a string.
+            if (P["cur"][0] == TOK_IDENT) {
+                advance();
+                let t = P["prev"];
+                emit_const(SRC[t[1] : t[1] + t[2]]);
+            } else {
+                expression();
+            }
+            consume(TOK_COLON, "expected ':' between dict key and value");
+            expression();
+            emit(OP_DICT_SET);
+            if (!match(TOK_COMMA)) { break; }
+        }
+    }
+    consume(TOK_RBRACE, "expected '}' after dict literal");
+}
+
+// The part after the ':' of a slice: the end index, then ']'.
+fn slice_rest() {
+    if (check(TOK_RBRACKET)) {
+        emit(OP_NIL);          // open end
+    } else {
+        expression();
+    }
+    consume(TOK_RBRACKET, "expected ']' after slice");
+    emit(OP_SLICE);
+}
+
+// x[i]   x[i] = v   and slices  x[a:b]  x[:b]  x[a:]
+fn subscript(can_assign) {
+    if (match(TOK_COLON)) {
+        emit(OP_NIL);          // open start
+        slice_rest();
+        return;
+    }
+    expression();
+    if (match(TOK_COLON)) {
+        slice_rest();
+        return;
+    }
+    consume(TOK_RBRACKET, "expected ']' after index");
+    if (can_assign and match(TOK_ASSIGN)) {
+        expression();
+        emit(OP_ARRAY_SET);
+    } else {
+        emit(OP_ARRAY_GET);
+    }
+}
+
+fn call_args() {
+    let count = 0;
+    if (!check(TOK_RPAREN)) {
+        while (true) {
+            expression();
+            if (count == 255) { compile_error("too many arguments"); break; }
+            count = count + 1;
+            if (!match(TOK_COMMA)) { break; }
+        }
+    }
+    consume(TOK_RPAREN, "expected ')' after arguments");
+    return count;
+}
+
+fn call(can_assign) {
+    let argc = call_args();
+    emit(OP_CALL);
+    emit(argc);
+}
+
+fn dot_access(can_assign) {
+    consume(TOK_IDENT, "expected property name after '.'");
+    let prop = P["prev"];
+    let name = SRC[prop[1] : prop[1] + prop[2]];
+    if (name == "push") {
+        consume(TOK_LPAREN, "expected '(' after method name");
+        let argc = call_args();
+        if (argc != 1) { compile_error("push() takes exactly 1 argument"); }
+        emit(OP_ARRAY_PUSH);
+    } else if (name == "len") {
+        emit(OP_LEN);
+    } else if (name == "keys") {
+        compile_error("use keys(dict) builtin instead of .keys()");
+    } else {
+        // obj.prop is obj["prop"]: OP_ARRAY_GET / OP_ARRAY_SET handle dicts.
+        emit_const(name);
+        if (can_assign and match(TOK_ASSIGN)) {
+            expression();
+            emit(OP_ARRAY_SET);
+        } else {
+            emit(OP_ARRAY_GET);
+        }
+    }
+}
+
+fn variable(can_assign) {
+    let name = P["prev"];
+    let slot = resolve_local(P["current"], name);
+    if (can_assign and check(TOK_ASSIGN)) {
+        advance();
+        expression();
+        if (slot != -1) {
+            emit(OP_SET_LOCAL);
+            emit(slot);
+        } else {
+            let g = identifier_const(name);
+            emit(OP_SET_GLOBAL);
+            emit_u16(g);
+        }
+        return;
+    }
+    if (slot != -1) {
+        emit(OP_GET_LOCAL);
+        emit(slot);
+    } else {
+        let g = identifier_const(name);
+        emit(OP_GET_GLOBAL);
+        emit_u16(g);
+    }
+}
+
+fn build_rules() {
+    let r = [];
+    for (let i = 0; i < TOK_COUNT; i = i + 1) { r.push([nil, nil, PREC_NONE]); }
+    r[TOK_NUM] = [number_literal, nil, PREC_NONE];
+    r[TOK_STRING] = [string_literal, nil, PREC_NONE];
+    r[TOK_IDENT] = [variable, nil, PREC_NONE];
+    r[TOK_TRUE] = [literal, nil, PREC_NONE];
+    r[TOK_FALSE] = [literal, nil, PREC_NONE];
+    r[TOK_NIL] = [literal, nil, PREC_NONE];
+    r[TOK_PLUS] = [nil, binary, PREC_TERM];
+    r[TOK_MINUS] = [unary, binary, PREC_TERM];
+    r[TOK_STAR] = [nil, binary, PREC_FACTOR];
+    r[TOK_SLASH] = [nil, binary, PREC_FACTOR];
+    r[TOK_PERCENT] = [nil, binary, PREC_FACTOR];
+    r[TOK_BANG] = [unary, nil, PREC_NONE];
+    r[TOK_EQ] = [nil, binary, PREC_EQUALITY];
+    r[TOK_NEQ] = [nil, binary, PREC_EQUALITY];
+    r[TOK_LT] = [nil, binary, PREC_COMPARE];
+    r[TOK_GT] = [nil, binary, PREC_COMPARE];
+    r[TOK_LTE] = [nil, binary, PREC_COMPARE];
+    r[TOK_GTE] = [nil, binary, PREC_COMPARE];
+    r[TOK_AND] = [nil, logical_and, PREC_AND];
+    r[TOK_OR] = [nil, logical_or, PREC_OR];
+    r[TOK_LPAREN] = [grouping, call, PREC_CALL];
+    r[TOK_LBRACKET] = [array_literal, subscript, PREC_CALL];
+    r[TOK_DOT] = [nil, dot_access, PREC_CALL];
+    r[TOK_LBRACE] = [dict_literal, nil, PREC_NONE];
+    return r;
+}
+
+RULES = build_rules();
+
+// ------------------------------------------------------------- statements
+
+fn synchronize() {
+    P["panic"] = false;
+    while (P["cur"][0] != TOK_EOF) {
+        if (P["prev"] != nil and P["prev"][0] == TOK_SEMICOLON) { return; }
+        let k = P["cur"][0];
+        if (k == TOK_FN or k == TOK_LET or k == TOK_FOR or k == TOK_IF or
+            k == TOK_WHILE or k == TOK_RETURN or k == TOK_TRY or k == TOK_IMPORT) {
+            return;
+        }
+        advance();
+    }
+}
+
+fn expression_statement() {
+    expression();
+    consume(TOK_SEMICOLON, "expected ';' after expression");
+    emit(OP_POP);
+}
+
+fn block() {
+    while (!check(TOK_RBRACE) and !check(TOK_EOF)) { declaration(); }
+    consume(TOK_RBRACE, "expected '}' after block");
+}
+
+fn block_statement() {
+    begin_scope();
+    block();
+    end_scope();
+}
+
+fn if_statement() {
+    consume(TOK_LPAREN, "expected '(' after 'if'");
+    expression();
+    consume(TOK_RPAREN, "expected ')' after condition");
+    let then_jf = emit_jump(OP_JUMP_IF_FALSE);
+    emit(OP_POP);
+    statement();
+    let else_jump = emit_jump(OP_JUMP);
+    patch_jump(then_jf);
+    emit(OP_POP);
+    if (match(TOK_ELSE)) { statement(); }
+    patch_jump(else_jump);
+}
+
+fn add_break(off) {
+    let c = P["current"];
+    let bc = c["break_count"];
+    c["breaks"][bc] = off;
+    c["break_count"] = bc + 1;
+}
+
+fn patch_breaks(target) {
+    let c = P["current"];
+    let breaks = c["breaks"];
+    let i = 0;
+    while (i < c["break_count"]) {
+        let off = breaks[i];
+        let jmp = target - off - 2;
+        CODE[off] = lo(jmp);
+        CODE[off + 1] = hi(jmp);
+        i = i + 1;
+    }
+    c["break_count"] = 0;
+}
+
+fn while_statement() {
+    let c = P["current"];
+    let prev_loop = c["loop_start"];
+    let prev_depth = c["loop_scope_depth"];
+    let prev_breaks = c["break_count"];
+    let prev_try = c["loop_try_depth"];
+
+    let loop_start = len(CODE);
+    c["loop_start"] = loop_start;
+    c["loop_scope_depth"] = c["scope_depth"] + 1;
+    c["loop_try_depth"] = c["try_depth"];
+
+    consume(TOK_LPAREN, "expected '(' after 'while'");
+    expression();
+    consume(TOK_RPAREN, "expected ')' after condition");
+
+    let exit_jump = emit_jump(OP_JUMP_IF_FALSE);
+    emit(OP_POP);
+    statement();
+    emit_loop(loop_start);
+    patch_jump(exit_jump);
+    emit(OP_POP);
+
+    patch_breaks(len(CODE));
+
+    c["loop_start"] = prev_loop;
+    c["loop_scope_depth"] = prev_depth;
+    c["break_count"] = prev_breaks;
+    c["loop_try_depth"] = prev_try;
+}
+
+// for (init; cond; step) body
+fn for_cstyle() {
+    let c = P["current"];
+    begin_scope();
+    consume(TOK_LPAREN, "expected '(' after 'for'");
+    if (match(TOK_SEMICOLON)) {
+        // no init
+    } else if (match(TOK_LET)) {
+        consume(TOK_IDENT, "expected variable name");
+        let g = declare_define_variable();
+        if (match(TOK_ASSIGN)) {
+            expression();
+        } else {
+            emit(OP_NIL);
+        }
+        define_variable(g);
+        consume(TOK_SEMICOLON, "expected ';' after for init");
+    } else {
+        expression_statement();
+    }
+
+    let prev_loop = c["loop_start"];
+    let prev_depth = c["loop_scope_depth"];
+    let prev_breaks = c["break_count"];
+    let prev_try = c["loop_try_depth"];
+
+    let loop_start = len(CODE);
+    c["loop_start"] = loop_start;
+    c["loop_scope_depth"] = c["scope_depth"] + 1;
+    c["loop_try_depth"] = c["try_depth"];
+
+    let exit_jump = -1;
+    if (!match(TOK_SEMICOLON)) {
+        expression();
+        consume(TOK_SEMICOLON, "expected ';' after for condition");
+        exit_jump = emit_jump(OP_JUMP_IF_FALSE);
+        emit(OP_POP);
+    }
+
+    if (!check(TOK_RPAREN)) {
+        let body_jump = emit_jump(OP_JUMP);
+        let step_start = len(CODE);
+        expression();
+        emit(OP_POP);
+        consume(TOK_RPAREN, "expected ')' after for clauses");
+        emit_loop(loop_start);
+        loop_start = step_start;
+        c["loop_start"] = step_start;     // continue runs the step
+        patch_jump(body_jump);
+    } else {
+        consume(TOK_RPAREN, "expected ')' after for clauses");
+    }
+
+    statement();
+    emit_loop(loop_start);
+    if (exit_jump != -1) {
+        patch_jump(exit_jump);
+        emit(OP_POP);
+    }
+    patch_breaks(len(CODE));
+
+    end_scope();
+    c["loop_start"] = prev_loop;
+    c["loop_scope_depth"] = prev_depth;
+    c["break_count"] = prev_breaks;
+    c["loop_try_depth"] = prev_try;
+}
+
+// for (let x in iterable) -- recognised so that it fails with a clear message.
+fn for_in_statement() {
+    let c = P["current"];
+    begin_scope();
+    consume(TOK_LPAREN, "expected '(' after 'for'");
+    consume(TOK_LET, "expected 'let' in for-in");
+    consume(TOK_IDENT, "expected loop variable name");
+    consume(TOK_IN, "expected 'in' in for-in loop");
+    expression();
+    emit(OP_DUP);
+    declare_local();
+    let prev_loop = c["loop_start"];
+    let prev_depth = c["loop_scope_depth"];
+    let prev_breaks = c["break_count"];
+    let prev_try = c["loop_try_depth"];
+    compile_error("for-in loops are not implemented yet; use C-style for(init;cond;step) or while()");
+    let depth = 1;
+    while (depth > 0 and P["cur"][0] != TOK_EOF) {
+        advance();
+        if (P["prev"][0] == TOK_LPAREN) { depth = depth + 1; }
+        else if (P["prev"][0] == TOK_RPAREN) { depth = depth - 1; }
+    }
+    statement();
+    end_scope();
+    c["loop_start"] = prev_loop;
+    c["loop_scope_depth"] = prev_depth;
+    c["break_count"] = prev_breaks;
+    c["loop_try_depth"] = prev_try;
+}
+
+fn for_statement() {
+    if (P["cur"][0] == TOK_LPAREN) {
+        // Look ahead for "let IDENT in", then rewind.
+        let saved_cur = P["cur"];
+        let saved_pos = P["pos"];
+        let saved_prev = P["prev"];
+        let saved_line = LINE;
+        advance();
+        let is_forin = false;
+        if (match(TOK_LET) and P["cur"][0] == TOK_IDENT) {
+            advance();
+            if (check(TOK_IN)) { is_forin = true; }
+        }
+        P["cur"] = saved_cur;
+        P["pos"] = saved_pos;
+        P["prev"] = saved_prev;
+        LINE = saved_line;
+        if (is_forin) { for_in_statement(); return; }
+    }
+    for_cstyle();
+}
+
+fn return_statement() {
+    if (P["current"]["fntype"] == FN_SCRIPT) { compile_error("cannot return from top-level"); }
+    if (match(TOK_SEMICOLON)) {
+        emit(OP_RETURN_0);
+    } else {
+        expression();
+        consume(TOK_SEMICOLON, "expected ';' after return value");
+        emit(OP_RETURN_1);
+    }
+}
+
+// Leave the loop body: pop the locals declared inside it and close any try
+// blocks that were opened inside it.
+fn leave_loop_body(c) {
+    let npops = 0;
+    let i = c["local_count"] - 1;
+    while (i >= 0) {
+        if (c["locals"][i][2] >= c["loop_scope_depth"]) { npops = npops + 1; }
+        else { break; }
+        i = i - 1;
+    }
+    while (npops > 0) { emit(OP_POP); npops = npops - 1; }
+
+    let nhandlers = c["try_depth"] - c["loop_try_depth"];
+    while (nhandlers > 0) { emit(OP_POP_HANDLER); nhandlers = nhandlers - 1; }
+}
+
+fn break_statement() {
+    if (P["current"]["loop_start"] == -1) { compile_error("'break' outside loop"); }
+    consume(TOK_SEMICOLON, "expected ';' after break");
+    let c = P["current"];
+    leave_loop_body(c);
+    let jmp = emit_jump(OP_JUMP);
+    add_break(jmp);
+}
+
+fn continue_statement() {
+    if (P["current"]["loop_start"] == -1) { compile_error("'continue' outside loop"); }
+    consume(TOK_SEMICOLON, "expected ';' after continue");
+    let c = P["current"];
+    leave_loop_body(c);
+    emit_loop(c["loop_start"]);
+}
+
+// try { body } catch (err) { handler }
+fn try_statement() {
+    let c = P["current"];
+    consume(TOK_LBRACE, "expected '{' after 'try'");
+
+    let catch_jump_pos = emit_jump(OP_PUSH_HANDLER);
+    c["try_depth"] = c["try_depth"] + 1;
+
+    begin_scope();
+    block();
+    end_scope();
+
+    emit(OP_POP_HANDLER);
+    c["try_depth"] = c["try_depth"] - 1;
+    let end_jump = emit_jump(OP_JUMP);
+
+    patch_jump(catch_jump_pos);
+
+    consume(TOK_CATCH, "expected 'catch' after try block");
+    consume(TOK_LPAREN, "expected '(' after 'catch'");
+    consume(TOK_IDENT, "expected error variable name");
+    let err_name = P["prev"];
+
+    begin_scope();
+    add_local(err_name);
+    mark_local_initialized();
+    let err_slot = c["local_count"] - 1;
+    consume(TOK_RPAREN, "expected ')' after catch variable");
+
+    // The VM unwound the stack to the handler and pushed the error value,
+    // which is exactly the slot of the catch variable.
+    emit(OP_SET_LOCAL);
+    emit(err_slot);
+
+    consume(TOK_LBRACE, "expected '{' before catch body");
+    begin_scope();
+    block();
+    end_scope();
+    end_scope();
+
+    patch_jump(end_jump);
+}
+
+fn statement() {
+    if (match(TOK_IF)) { if_statement(); }
+    else if (match(TOK_WHILE)) { while_statement(); }
+    else if (match(TOK_FOR)) { for_statement(); }
+    else if (match(TOK_TRY)) { try_statement(); }
+    else if (match(TOK_RETURN)) { return_statement(); }
+    else if (match(TOK_BREAK)) { break_statement(); }
+    else if (match(TOK_CONTINUE)) { continue_statement(); }
+    else if (match(TOK_LBRACE)) { block_statement(); }
+    else if (match(TOK_IMPORT)) { import_statement(); }
+    else { expression_statement(); }
+
+    if (P["panic"]) { synchronize(); }
+}
+
+// ----------------------------------------------------------- declarations
+
+fn let_declaration() {
+    consume(TOK_IDENT, "expected variable name");
+    let g = declare_define_variable();
+    if (match(TOK_ASSIGN)) {
+        expression();
+    } else {
+        emit(OP_NIL);
+    }
+    consume(TOK_SEMICOLON, "expected ';' after variable declaration");
+    define_variable(g);
+}
+
+fn fn_body() {
+    consume(TOK_LPAREN, "expected '(' after function name");
+    let arity = 0;
+    if (!check(TOK_RPAREN)) {
+        while (true) {
+            consume(TOK_IDENT, "expected parameter name");
+            declare_local();
+            mark_local_initialized();
+            arity = arity + 1;
+            if (!match(TOK_COMMA)) { break; }
+        }
+    }
+    consume(TOK_RPAREN, "expected ')' after parameters");
+    consume(TOK_LBRACE, "expected '{' before function body");
+    P["current"]["fn"][2] = arity;
+    block();
+}
+
+fn fn_declaration() {
+    consume(TOK_IDENT, "expected function name");
+    let name_tok = P["prev"];
+    let nm = SRC[name_tok[1] : name_tok[1] + name_tok[2]];
+    let global = in_global_scope();
+    let gname = 0;
+    if (global) {
+        gname = identifier_const(name_tok);
+        emit(OP_NIL);                 // define eagerly so the body can recurse
+        emit(OP_DEF_GLOBAL);
+        emit_u16(gname);
+    }
+
+    compiler_init(P["current"], FN_FUNCTION, nm);
+    fn_body();
+    let f = compiler_end();
+    let cidx = add_constant(f);
+    emit(OP_CONSTANT);
+    emit_u16(cidx);
+
+    if (global) {
+        emit(OP_SET_GLOBAL);
+        emit_u16(gname);
+        emit(OP_POP);
+    } else {
+        // The function value on top of the stack is the local's slot.
+        add_local(name_tok);
+        mark_local_initialized();
+    }
+}
+
+fn import_statement() {
+    consume(TOK_STRING, "expected string after 'import'");
+    let t = P["prev"];
+    let raw = SRC[t[1] + 1 : t[1] + t[2] - 1];
+    let out = "";
+    let i = 0;
+    let n = len(raw);
+    while (i < n) {
+        let ch = raw[i];
+        if (ch == "\\" and i + 1 < n) {
+            i = i + 1;
+            let nx = raw[i];
+            if (nx == "n") { out = out + "\n"; }
+            else if (nx == "t") { out = out + "\t"; }
+            else { out = out + nx; }
+        } else {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    let idx = add_constant(out);
+    emit(OP_IMPORT);
+    emit_u16(idx);
+    emit(OP_POP);         // discard the module's nil result
+    consume(TOK_SEMICOLON, "expected ';' after import");
+}
+
+fn declaration() {
+    if (match(TOK_LET)) { let_declaration(); }
+    else if (match(TOK_FN)) { fn_declaration(); }
+    else { statement(); }
+}
+
+// ------------------------------------------------------------ public API
+
+// Compile source text into a function (the script's body).
+// Returns nil when there was a compile error.
+fn compile_source(src, file) {
+    SRC = src;
+    LINE = 0;
+    P = {};
+    P["src"] = src;
+    P["file"] = file;
+    P["tokens"] = lex_all(src);
+    P["pos"] = 0;
+    P["prev"] = nil;
+    P["cur"] = nil;
+    P["had_error"] = false;
+    P["panic"] = false;
+    P["current"] = nil;
+
+    compiler_init(nil, FN_SCRIPT, "__main__");
+    advance();
+    while (!match(TOK_EOF)) { declaration(); }
+    let f = compiler_end();
+    if (P["had_error"]) { return nil; }
+    return f;
+}
+
+fn compile_file(path) {
+    let src = read_file(path);
+    if (src == nil) { return nil; }
+    return compile_source(src, path);
+}

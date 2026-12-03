@@ -1,0 +1,98 @@
+// main.nv - the Nova-in-Nova toolchain: compile and run a Nova program, or
+// dump its bytecode.
+//
+//   nova selfhost/main.nv [--dump] <file.nv> [program args...]
+//
+// The compiler and the VM are both written in Nova (compiler.nv, vm.nv), so
+// this program is Nova compiling and running Nova. Running main.nv on itself
+// gives the next bootstrap stage.
+
+import "opcodes";
+import "lexer";
+import "compiler";
+import "vm";
+import "dump";
+
+// Every builtin the C VM registers (src/builtin.c). A fresh VM starts with
+// exactly these globals, just like the C VM does.
+let BUILTIN_NAMES = [
+    "print", "write", "globals", "has", "join", "exit", "len", "str", "num",
+    "input", "push", "range", "clock", "type", "assert", "read_file",
+    "write_file", "exists", "keys", "append", "sqrt", "int", "red", "green",
+    "yellow", "blue", "bold", "error", "shell", "args", "env", "sleep",
+    "char_code", "char_from"
+];
+
+fn builtin_globals() {
+    let host = globals();
+    let out = {};
+    for (let i = 0; i < len(BUILTIN_NAMES); i = i + 1) {
+        let k = BUILTIN_NAMES[i];
+        if (has(host, k)) { out[k] = host[k]; }
+    }
+    // type() has to know about guest functions; see vm.nv.
+    out["type"] = type_wrapper;
+    // If this toolchain is itself running on a Nova VM, the next stage needs
+    // the unwrapped host type too.
+    out["__host_type"] = __host_type;
+    return out;
+}
+
+// Directory part of a path, the way the C VM computes its import directory.
+fn dir_of(path) {
+    let i = len(path) - 1;
+    while (i >= 0) {
+        if (path[i] == "/") { return path[0:i]; }
+        i = i - 1;
+    }
+    return ".";
+}
+
+fn main() {
+    let a = args();
+    let i = 2;                       // a[0] is the interpreter, a[1] this script
+    let dump = false;
+    if (i < len(a) and a[i] == "--dump") {
+        dump = true;
+        i = i + 1;
+    }
+    if (i >= len(a)) {
+        print("usage: nova selfhost/main.nv [--dump] <file.nv> [program args...]");
+        exit(1);
+    }
+    let path = a[i];
+
+    let src = read_file(path);
+    if (src == nil) {
+        print("Error: could not open file '" + path + "'");
+        exit(1);
+    }
+
+    let f = compile_source(src, path);
+    if (f == nil) { exit(1); }
+
+    if (dump) {
+        dump_fn(f, 0);
+        return;
+    }
+
+    let vm = vm_new(builtin_globals());
+    vm["import_dir"] = dir_of(path);
+    // The guest sees the argv the C VM would have given it: the interpreter,
+    // the script, then the program's own arguments.
+    let guest_args = [a[0], path];
+    for (let j = i + 1; j < len(a); j = j + 1) { guest_args.push(a[j]); }
+    vm["args"] = guest_args;
+
+    let st = vm_run(vm, f);
+    if (st[0] == "error") {
+        print("Runtime Error: " + st[1]);
+        vm_trace(vm);
+        exit(1);          // same exit status as the C VM gives an uncaught error
+    }
+    if (st[0] == "fatal") {
+        exit(1);          // an imported module failed to compile; already reported
+    }
+}
+
+main();

@@ -1,0 +1,36 @@
+// Built-in functions.
+print(len("abc"), len([1, 2]), len({a: 1}), len(""));
+print(type(1), type([]), type({}), type(nil), type(true), type("s"));
+print(range(5), range(2, 5), range(0, 10, 3), range(5, 0, -2), range(0), range(0, 0));
+let a = [1];
+push(a, 2);
+print(a);
+let b = append(a, 3);
+print(a, b, a == b);
+print(keys({x: 1, y: 2}), keys([10, 20]));
+print(sqrt(16), sqrt(2));
+print(int("42"), int(3.99), int(-3.99), int(true), num("3.5"), num("x"));
+print(str(1), str(1.5), str(nil), str(true), str("s"));
+print(join([1, "a", nil, true], ","));
+print(has({a: 1}, "a"), has({a: nil}, "a"), has({}, "a"));
+write("no");
+write(" newline");
+write("");
+print("");
+write(1, 2, 3);
+print("");
+let gl = globals();
+print(has(gl, "print"), has(gl, "len"), has(gl, "x_local"), type(gl));
+let x_local = 1;
+print(has(globals(), "x_local"));
+print(bold("b"), red("r"), green("g"), yellow("y"), blue("bl"));
+print(args()[0] == args()[0], type(args()));
+print(exists("/definitely/not/here"));
+
+// File I/O round trip.
+let path = "/tmp/nova_test_t10.txt";
+print(write_file(path, "line1\nline2\n"));
+let data = read_file(path);
+print(data, len(data), read_file("/definitely/not/here"));
+write_file(path, "");
+print(len(read_file(path)));

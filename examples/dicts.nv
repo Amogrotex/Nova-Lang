@@ -1,0 +1,23 @@
+// Dictionaries in Nova
+let person = {
+    name: "Alice",
+    age: 30,
+    city: "Berlin"
+};
+
+print(person);
+print("name:", person.name);
+print("age:", person["age"]);
+
+// Mutation
+person.age = 31;
+person.email = "alice@example.com";
+print("after update:", person);
+print("len:", len(person));
+
+// Iterating over keys
+let ks = keys(person);
+for (let i = 0; i < len(ks); i = i + 1) {
+    let k = ks[i];
+    print("  " + k + " = " + person[k]);
+}

@@ -1,0 +1,22 @@
+// HTTP demo using the requests package
+import "requests";
+
+print(bold("=== GET example.com ==="));
+let r = get("http://example.com", nil, 10);
+let status_color = green;
+if (!r.ok) { status_color = red; }
+print("status:", r.status, status_color("done"));
+print("content-type:", r.headers["content-type"]);
+print("body length:", len(r.body), "bytes");
+
+// Print first 200 chars
+let snippet = "";
+let n = len(r.body);
+let limit = 200;
+if (limit > n) { limit = n; }
+for (let i = 0; i < limit; i = i + 1) {
+    snippet = snippet + r.body[i];
+}
+print(green("body preview:"));
+print(snippet);
+print("...");

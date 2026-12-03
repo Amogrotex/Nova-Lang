@@ -1,0 +1,7 @@
+nova
+niv
+*.o
+nova_pkg/
+nova.json
+nova.prebuilt
+nova-lang.zip

@@ -1,0 +1,18 @@
+// dict.nv - dictionary inserts and lookups.
+//   nova bench/dict.nv [n]        (default 500000)
+let n = 500000;
+let a = args();
+if (len(a) > 2) { n = num(a[2]); }
+
+let t0 = clock();
+let d = {};
+for (let i = 0; i < n; i = i + 1) {
+    d["k" + str(i)] = i * 2;
+}
+let s = 0;
+for (let i = 0; i < n; i = i + 1) {
+    s = s + d["k" + str(i)];
+}
+let t1 = clock();
+print("result:", s);
+print("time:", t1 - t0);

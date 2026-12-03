@@ -1,0 +1,5 @@
+// A block comment that is never closed must be rejected, not silently
+// swallow the rest of the file.
+let a = 1;
+/*
+print(a);

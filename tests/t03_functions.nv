@@ -1,0 +1,54 @@
+// Functions: recursion, nesting, early return, function values.
+fn add(a, b) { return a + b; }
+fn fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }
+fn noret(x) { let y = x; }
+fn early(n) { if (n > 0) { return "pos"; } return "neg"; }
+fn many(a, b, c, d, e) { return a + b + c + d + e; }
+
+print(add(2, 3), fact(10), noret(5), early(1), early(-1), many(1, 2, 3, 4, 5));
+
+// A function declared inside a function is a local of the outer function.
+fn outer(n) {
+    fn inner(x) { return x * 2; }
+    let y = 10;
+    let z = inner(n) + y;
+    fn inner2(x) { return x + 1; }
+    return z + inner2(1);
+}
+print(outer(5));
+
+// No closures: a nested function cannot see the enclosing locals.
+// (bump is never called, but it must still compile.)
+fn counter() {
+    let c = 0;
+    fn bump() { c = c + 1; return c; }
+    return c;
+}
+print(counter());
+
+// Function values.
+let g = add;
+print(g(7, 8));
+print(type(g), g);
+
+// Mutual recursion through globals.
+fn is_even(n) { if (n == 0) { return true; } return is_odd(n - 1); }
+fn is_odd(n) { if (n == 0) { return false; } return is_even(n - 1); }
+print(is_even(10), is_odd(10));
+
+// Deep recursion (below the VM's 128-frame limit).
+fn depth(n) { if (n == 0) { return 0; } return 1 + depth(n - 1); }
+print(depth(100));
+
+// Globals are not hoisted: a function has to be declared before it is called.
+fn later(n) { return n * 10; }
+print(later(3));
+
+// Arguments are evaluated left to right; calls nest.
+fn inc(n) { return n + 1; }
+print(inc(inc(inc(inc(0)))), add(add(1, 2), add(3, 4)));
+
+// A function with an empty body and a bare return.
+fn nothing() { }
+fn bare() { return; }
+print(nothing(), bare());

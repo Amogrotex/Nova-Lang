@@ -1,0 +1,4 @@
+print("loading mod_b");
+let MOD_B_LOADED = true;
+import "mod_a";    // already loaded by the main script
+fn bump() { shared = shared + 1; counter = counter + 1; }

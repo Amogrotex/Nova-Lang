@@ -1,0 +1,13 @@
+// global_lookup.nv — repeated reads of a long global identifier.
+// Run: ./nova bench/global_lookup.nv
+let some_repeated_global_with_a_fairly_long_name = 7;
+fn run_bench() {
+    let total = 0;
+    let start = clock();
+    for (let i = 0; i < 3000000; i = i + 1) {
+        total = total + some_repeated_global_with_a_fairly_long_name;
+    }
+    print("result:", total);
+    print("time:", clock() - start);
+}
+run_bench();

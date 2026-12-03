@@ -1,0 +1,42 @@
+// Strings: indexing, slicing, escapes, concatenation, comparison, conversions.
+let s = "Hello, World";
+print(s, len(s), s[0], s[6], s[100], s[-1]);
+print(s[0:5], s[7:], s[:5], s[:], s[-5:], s[3:3], s[5:2], s[-100:2]);
+print(s + "!", "x" + 1, 1 + "x", "" + "");
+print("abc" < "abd", "abc" == "abc", "a" != "b", "Z" < "a", "" < "a", "ab" <= "ab");
+print(char_code("A"), char_code("abc"), char_code(""), char_from(66), char_from(10) == "\n");
+print(join(["a", "b", "c"], "-"), join([], ","), join([1, 2.5, true, nil], "|"), join(["a", "", "b"], ""));
+
+let esc = "tab:\there\nnl \"quoted\" back\\slash \r end";
+print(esc, len(esc));
+print("other escapes: \a\b\f\v\'q\z");
+
+// Strings carry their length, so an embedded NUL is just another byte.
+let nul = "a" + char_from(0) + "b";
+print(len(nul), nul == "a" + char_from(0) + "b", nul[0], nul[2], nul[1] == char_from(0));
+print("has a NUL: " + char_from(0) + "!");
+print(len("\0"), len("a\0b"), "\0" == char_from(0));
+
+print(str(42), str(4.5), str(true), str(nil), str("s"), str([1, 2]), str({}));
+print(num("12.5"), num("abc"), num(7), num(true), int(7.9), int("42"), int(-3.7));
+
+let built = "";
+for (let i = 0; i < 5; i = i + 1) { built = built + i + ","; }
+print(built);
+
+// Slicing copies; the original is unchanged.
+let t = s[0:5];
+print(t, s);
+
+// String comparison operators need two strings.
+print("10" < "9", "abc" > "ab", "abc" >= "abc");
+
+// Multi-line string literal: the token's line is the line it ends on.
+let multi = "line one
+line two";
+print(multi, len(multi));
+
+// Building strings from char codes.
+let abc = "";
+for (let i = 0; i < 3; i = i + 1) { abc = abc + char_from(97 + i); }
+print(abc, abc == "abc");

@@ -1,0 +1,3 @@
+fn boom(n) { return boom(n + 1); }
+print("start");
+boom(0);
