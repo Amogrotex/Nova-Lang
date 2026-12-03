@@ -1,0 +1,7 @@
+# Keep shell scripts and version checks working on Windows checkouts.
+*.sh text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+*.iss text eol=lf
+*.nv text eol=lf
+*.bat text eol=crlf

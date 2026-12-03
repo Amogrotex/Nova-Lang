@@ -1,0 +1,89 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    name: Build and test installer
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 compiler
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: gcc
+
+      - name: Find or install Inno Setup
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($command) { $iscc = $command.Source }
+          }
+          if (-not $iscc) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+            $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'Inno Setup compiler (ISCC.exe) was not found.' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+          Write-Host "Inno Setup compiler: $iscc"
+
+      - name: Build installer and checksum
+        shell: cmd
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: call build-installer.bat
+
+      - name: Smoke-test executable and installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path 'installer-output/Nova-Setup.exe').Path
+          $expected = ((Get-Content 'installer-output/Nova-Setup.exe.sha256' -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+          if ($actual -ine $expected) { throw 'Installer checksum mismatch.' }
+
+          $installDir = Join-Path $env:RUNNER_TEMP 'NovaInstallerSmoke'
+          $installLog = Join-Path $env:RUNNER_TEMP 'nova-install.log'
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=!shortcut', ('/DIR="{0}"' -f $installDir), ('/LOG="{0}"' -f $installLog))
+          $setup = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($setup.ExitCode -ne 0) {
+            if (Test-Path $installLog) { Get-Content $installLog }
+            throw "Installer failed with exit code $($setup.ExitCode)."
+          }
+          $nova = Join-Path $installDir 'nova.exe'
+          if (-not (Test-Path -LiteralPath $nova)) { throw 'Installed executable was not found.' }
+          $output = & $nova -c 'print(42);'
+          if ($LASTEXITCODE -ne 0 -or (($output | Out-String).Trim() -ne '42')) {
+            throw "Installed Nova smoke test failed: $output"
+          }
+          Write-Host 'Installer checksum and installed Nova smoke test passed.'
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nova-Windows-Installer
+          path: |
+            installer-output/Nova-Setup.exe
+            installer-output/Nova-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30

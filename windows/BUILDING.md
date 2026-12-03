@@ -31,7 +31,13 @@ DLLs, runs Inno Setup, and creates:
 - `installer-output/Nova-Setup.exe`
 - `installer-output/Nova-Setup.exe.sha256`
 
-It does not install the result or publish a release. The installer can add Nova
+It does not install the result or publish a release. Alternatively, the
+**Build Windows installer** GitHub Actions workflow builds and smoke-tests the
+installer on pushes, pull requests, and manual runs. Download the
+`Nova-Windows-Installer` artifact from a successful run's summary. Artifacts
+are retained for 30 days and are not automatically GitHub Releases.
+
+The installer can add Nova
 to the user's PATH, create a Start menu folder shortcut, and register Nova in
 **Open with** for `.nv` files; these are setup choices. It does not override an
 existing default `.nv` application. Open a new terminal after changing PATH.
