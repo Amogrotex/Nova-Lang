@@ -1,10 +1,19 @@
 # 🪐 Nova
 
+[![CI](https://github.com/Amogrotex/Nova-Lang/actions/workflows/ci.yml/badge.svg)](https://github.com/Amogrotex/Nova-Lang/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Version: 0.1.0](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+
 **A small, bytecode-interpreted programming language built from scratch.**
 
 Nova includes a C compiler and virtual machine, a Nova implementation of its
 own compiler and VM, and `niv`, a Git-based package manager. It is an
 experimental project focused on learning, bootstrapping, and language design.
+
+> **Status: Experimental (v0.1.0).** Nova is not yet a general-purpose
+> replacement for mature languages. See
+> [Current limitations](#current-limitations) before using it in production.
+> APIs and bytecode may change without notice.
 
 ```nova
 fn greet(name) {
@@ -13,6 +22,27 @@ fn greet(name) {
 
 print(greet("world"));
 ```
+
+## Table of contents
+
+- [At a glance](#at-a-glance)
+- [Getting started](#getting-started)
+  - [Requirements](#requirements)
+  - [Build and run](#build-and-run)
+  - [Install (optional)](#install-optional)
+  - [Experimental Windows installer](#experimental-windows-installer)
+- [Language tour](#language-tour)
+- [Memory and the garbage collector](#memory-and-the-garbage-collector)
+- [Imports and packages](#imports-and-packages)
+- [Nova in Nova](#nova-in-nova)
+- [Tests](#tests)
+- [Benchmarks](#benchmarks)
+- [Current limitations](#current-limitations)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
 ## At a glance
 
@@ -116,9 +146,38 @@ try {
 ```
 
 Other builtins include `len`, `type`, `str`, `num`, `range`, `keys`, `has`,
-`read_file`, `write_file`, `args`, and `clock`. See [`examples/`](examples/)
-and [`src/builtin.c`](src/builtin.c) for more examples and the complete list.
-`clock()` measures elapsed time; it is not a wall-clock date or timestamp.
+`read_file`, `write_file`, `args`, `clock`, `gc`, and `gc_stats`. See
+[`examples/`](examples/) and [`src/builtin.c`](src/builtin.c) for more examples
+and the complete list. `clock()` measures elapsed time; it is not a wall-clock
+date or timestamp.
+
+## Memory and the garbage collector
+
+Nova's C runtime has a precise mark-and-sweep collector. Objects that nothing
+can reach any more are freed automatically; the collector runs at safe points
+in the interpreter loop and between statements in the compiler, so a program
+never sees a value that has been collected.
+
+```nova
+for (let i = 0; i < 1000000; i = i + 1) {
+    let temporary = "garbage " + str(i);   // freed once it is unreachable
+}
+gc();                 // collect right now instead of waiting
+print(gc_stats());    // {live_bytes, freed_bytes, collections, threshold, enabled}
+```
+
+Two command-line options help when you are chasing a memory problem:
+
+```bash
+nova --gc-stress program.nv   # collect at every safe point (slow, for testing)
+nova --gc-off    program.nv   # turn the collector off entirely
+```
+
+The Nova-in-Nova VM in [`selfhost/`](selfhost/) runs on the same collector.
+It releases the guest's dead stack slots when a frame returns and when `gc()`
+is called, so the host can reclaim the memory behind them. `gc_stats()`
+reports the host runtime's collector, so its numbers differ from the ones the
+C VM reports for the same program.
 
 ## Imports and packages
 
@@ -154,7 +213,8 @@ Nova includes file and shell builtins and does not sandbox programs. The bundled
 shell; it is not a native HTTP client. It accepts HTTP(S) URLs only, validates
 headers and numeric timeouts, and limits redirect protocols, but does not block
 private network addresses or protect an application against SSRF. Do not fetch
-untrusted URLs without an application-specific network policy.
+untrusted URLs without an application-specific network policy. See
+[SECURITY.md](SECURITY.md) for the full security boundaries.
 
 ## Nova in Nova
 
@@ -177,6 +237,7 @@ Stage 1 and stage 2 listings match for the self-hosted source files in the
 current differential tests. The deep tests also check stage 3 for a subset;
 the largest stage-3 cases have not all been verified and can require substantial
 memory. The C runtime remains necessary to bootstrap and run this toolchain.
+See [ROADMAP.md](ROADMAP.md) for the self-hosting stages and status.
 
 ## Tests
 
@@ -213,11 +274,14 @@ limitations. Results depend on the machine and workload.
 Nova is a work in progress, not yet a general-purpose replacement for mature
 languages. Notable current limitations include:
 
-- No garbage collector; allocated objects are retained until the VM exits.
 - No closures or anonymous function expressions.
 - `for … in` is not implemented in the C compiler; use C-style loops instead.
 - Strings are byte-oriented, and imports share a global namespace.
 - Fixed stack and frame limits, and a small standard library.
+- No lockfile or commit-pinning for `niv`; releases are not digitally signed.
+- Windows installer is experimental (MSYS2 POSIX runtime, not native).
+- The collector is not generational and does not move objects, so a program
+  that keeps a very large live set pays for a full mark-and-sweep pass.
 
 ## Project layout
 
@@ -229,9 +293,35 @@ examples/      Example programs
 tests/         Differential and runtime tests
 bench/         Benchmarks and recorded results
 nova_pkg/      Bundled example package and installed packages
+windows/       Windows installer build and release instructions
+.github/       CI workflows and upgrade research notes
 ```
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [README.md](README.md) | This file — overview, quickstart, language tour |
+| [ROADMAP.md](ROADMAP.md) | Self-hosting roadmap and working notes |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+| [SECURITY.md](SECURITY.md) | Security policy and boundaries |
+| [bench/RESULTS.md](bench/RESULTS.md) | Benchmark measurements and methodology |
+| [windows/BUILDING.md](windows/BUILDING.md) | Windows installer and release process |
+| [nova_pkg/requests/README.md](nova_pkg/requests/README.md) | Bundled HTTP example (`requests`) |
+| [.github/UPGRADE_NOTES.md](.github/UPGRADE_NOTES.md) | Upgrade research and security boundaries |
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md)
+before opening an issue or pull request.
+
+## Security
+
+Please read [SECURITY.md](SECURITY.md). Do not report vulnerabilities as
+public issues.
 
 ## License
 
-The original project README identifies Nova as MIT licensed. A standalone
-license file is not currently included in the repository.
+Nova is licensed under the [MIT License](LICENSE). See the `LICENSE` file
+for the full text.

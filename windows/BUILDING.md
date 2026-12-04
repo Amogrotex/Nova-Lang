@@ -1,9 +1,18 @@
 # Experimental Windows installer and updates
 
-This builds a Windows EXE against the MSYS2 POSIX runtime, not a standalone
-native Windows port. GitHub Actions builds and silently installs it on a Windows
-runner, then checks that the installed executable runs a simple program. This
-is a smoke test, not complete validation; test thoroughly before distributing.
+> **Status: Experimental.** This builds a Windows EXE against the MSYS2
+> POSIX runtime, not a standalone native Windows port. GitHub Actions
+> builds and silently installs it on a Windows runner, then checks that
+> the installed executable runs a simple program. This is a smoke test,
+> not complete validation; test thoroughly before distributing.
+> See [SECURITY.md](../SECURITY.md) for release verification notes.
+
+## Table of contents
+
+- [Prerequisites](#prerequisites)
+- [Build](#build)
+- [Version checks and release updates](#version-checks-and-release-updates)
+- [Publish a release automatically](#publish-a-release-automatically)
 
 ## Prerequisites
 
@@ -39,12 +48,12 @@ installer on pushes, pull requests, and manual runs. Download the
 are retained for 30 days. A push of a matching version tag also automatically
 publishes a GitHub Release after the Windows build and smoke test pass.
 
-The installer can add Nova
-to the user's PATH, create a Start menu folder shortcut, and register Nova in
-**Open with** for `.nv` files; these are setup choices. It does not override an
-existing default `.nv` application. Open a new terminal after changing PATH.
-The uninstaller does **not** remove the PATH entry, to avoid removing an entry
-that was present before installation. Remove it manually if no longer wanted.
+The installer can add Nova to the user's PATH, create a Start menu folder
+shortcut, and register Nova in **Open with** for `.nv` files; these are setup
+choices. It does not override an existing default `.nv` application. Open a
+new terminal after changing PATH. The uninstaller does **not** remove the
+PATH entry, to avoid removing an entry that was present before installation.
+Remove it manually if no longer wanted.
 
 Test installation, PATH, Open With, uninstallation, updates, `nova -c`, and your
 programs on a clean Windows machine before distributing. The POSIX runtime may

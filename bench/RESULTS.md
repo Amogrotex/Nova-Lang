@@ -1,14 +1,24 @@
 # Nova vs Python — benchmark results
 
-Snapshot from 2026-12-03, after three optimizations (see "What changed").
-Reproduce with `bench/run_bench.sh` (add `--selfhost` for the Nova-in-Nova VM,
-`--runs N` for more repetitions).
+> **Snapshot:** 2026-12-03, Nova v0.1.0 (C VM, `-O2`), CPython 3.13.18,
+> Intel Xeon 2.60 GHz, 2 vCPU, Linux.
+> Reproduce with `bench/run_bench.sh` (add `--selfhost` for the Nova-in-Nova
+> VM, `--runs N` for more repetitions).
+>
+> Results depend on the machine and workload. See
+> [Methodology](#methodology) and [Limitations](#limitations) below.
 
-- Nova v0.1.0 (C VM, `-O2`), CPython 3.13.18
-- Intel Xeon 2.60 GHz, 2 vCPU, Linux
-- Best of 5 runs; times are measured inside each program (`clock()` in Nova,
-  `time.perf_counter()` in Python); every benchmark checks that both languages
-  print the same result.
+## Table of contents
+
+- [Nova (C VM) vs CPython](#nova-c-vm-vs-cpython-default-sizes)
+- [Nova-in-Nova VM vs the C VM](#nova-in-nova-vm-stage-1-vs-the-c-vm)
+- [What changed](#what-changed)
+- [Why the slow cases are slow](#why-the-slow-cases-are-slow)
+- [Follow-up: cached immutable string hashes (2026-12-03)](#follow-up-cached-immutable-string-hashes-2026-12-03)
+- [Follow-up: validated global-slot hints (2026-12-03)](#follow-up-validated-global-slot-hints-2026-12-03)
+- [Memory: what the garbage collector saves](#memory-what-the-garbage-collector-saves)
+- [Methodology](#methodology)
+- [Limitations](#limitations)
 
 ## Nova (C VM) vs CPython, default sizes
 
@@ -155,3 +165,51 @@ hints, index growth, reinitialization, and two VMs assigning different slots.
 It is included in `tests/run_tests.sh` and also passed with AddressSanitizer
 and UndefinedBehaviorSanitizer. The deep suite passed 113 checks; its stage-3
 checks cover opcodes, main and dump, not the larger compiler or VM.
+
+## Memory: what the garbage collector saves
+
+The C runtime has a mark-and-sweep collector. These are peak resident sizes
+of the same programs, measured on the machine above, with and without the
+collector (`--gc-off`).
+
+| program | what it does | collector on | collector off |
+|---------|--------------|-------------:|--------------:|
+| `gc_mem.nv` | 300,000 iterations, each building a string, an array and a dict that are dropped again | 2 MB | 171 MB |
+| `gc_mem2.nv` on the Nova-in-Nova VM | 20,000 iterations of the same, one stage further down | 3 MB | 486 MB |
+| stage-3 bootstrap of `selfhost/vm.nv` | the toolchain compiled and run by itself, twice | 17 MB | 1637 MB (and killed by the OOM killer) |
+
+The last row is the one that matters for the bootstrap: without a collector
+the third stage of `vm.nv` does not fit in memory, with one it needs 17 MB.
+
+The collector is not free. A collection walks the whole live set, so a
+program with a large live set pays for that pass every time the allocation
+budget is used up. The budget doubles with the live set after every
+collection, so the amortised cost stays constant.
+
+## Methodology
+
+- **Timing:** measured inside each program (`clock()` in Nova,
+  `time.perf_counter()` in Python), best of 5 runs unless stated otherwise.
+- **Correctness:** every benchmark checks that both languages print the same
+  result (checksum / output comparison in `bench/run_bench.sh`).
+- **Build:** Nova built with `-O2` (`make`), CPython 3.13.18.
+- **Reproduce:**
+
+  ```bash
+  ./bench/run_bench.sh                  # Nova vs Python
+  ./bench/run_bench.sh --runs 5         # best of five
+  ./bench/run_bench.sh --selfhost        # include Nova-in-Nova at reduced sizes
+  ./nova bench/global_lookup.nv         # targeted global-lookup benchmark
+  ```
+
+## Limitations
+
+- Results are from a single machine (Intel Xeon 2.60 GHz, 2 vCPU, Linux) and
+  a single snapshot date. They will differ on other hardware and workloads.
+- Small differences (a few percent) may include noise and machine effects.
+  Follow-up comparisons use interleaved / alternating runs and medians to
+  reduce this, but are still workload-specific.
+- The Python comparison predates the string-hash and global-slot
+  optimizations; do not mix best-of-five and median tables directly.
+- Benchmarks are microbenchmarks, not real-world applications. They do not
+  measure I/O, GC pressure (Nova has no GC), or startup beyond `print(1)`.

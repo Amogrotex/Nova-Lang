@@ -1,6 +1,24 @@
-# Nova self-hosting roadmap — working notes
+# Nova self-hosting roadmap
 
-Goal: make Nova compile itself. Stages:
+> **Status:** Self-hosting fixpoint reached (Stage 2 = Stage 3). The C VM
+> is still required to bootstrap and run the toolchain. See
+> [README.md](README.md#nova-in-nova) for usage and
+> [CHANGELOG.md](CHANGELOG.md) for released changes.
+
+## Table of contents
+
+- [Stages](#stages)
+- [Step 2 — features and fixes in the C bootstrap (done)](#step-2--features-and-fixes-in-the-c-bootstrap-done)
+- [Steps 3–5 — Nova in Nova (`selfhost/`)](#steps-35--nova-in-nova-selfhost)
+- [Step 6 — Nova compiles itself (done)](#step-6--nova-compiles-itself-done)
+- [Verification](#verification)
+- [Deliberately not done yet](#deliberately-not-done-yet)
+- [Limits worth knowing](#limits-worth-knowing)
+- [Step 7 — what is left](#step-7--what-is-left)
+
+## Stages
+
+Goal: make Nova compile itself.
 
 | Stage | What it is | Runs on |
 |-------|------------|---------|
@@ -19,6 +37,7 @@ same bytecode again.
 ## Step 2 — features and fixes in the C bootstrap (done)
 
 Language / VM:
+
 - `x[a:b]` slicing for strings and arrays (`OP_SLICE`).
 - Fixed: functions declared in a local scope left their stack slot empty.
 - Fixed: `break` / `continue` / `return` out of a `try` block leaked exception
@@ -34,6 +53,7 @@ Language / VM:
 - Object tracking is O(1) (was O(n) per allocation, which made every program
   quadratic).
 - Strings keep their length through `+`, `print` (embedded NUL bytes).
+- A mark-and-sweep collector frees what the program can no longer reach.
 
 Builtins added: `write`, `globals`, `has`, `join`, `exit`.
 Tooling: `nova --dump file.nv` prints a canonical listing of the bytecode;
@@ -93,7 +113,8 @@ Two details make the toolchain agree with the C VM on function values:
    toolchain, whose bytecode matches stage 1 as well.
 
 Current results: 96 checks with `--quick`, 103 with the default run, 106 with
-`--deep`; 0 failures.
+`--deep`; 0 failures. (Counts have grown since with additional unit and
+integration tests — see the latest run output.)
 
 ## Deliberately not done yet
 
@@ -105,13 +126,20 @@ Current results: 96 checks with `--quick`, 103 with the default run, 106 with
 
 ## Limits worth knowing
 
-- The C VM has no garbage collector, and every value of a Nova VM running on
-  it is an object that lives until exit. Nested stages therefore get expensive
-  fast: stage 3 needs about 0.5 GB for `opcodes.nv` / `main.nv` / `dump.nv`,
-  1.5 GB for `lexer.nv`, and more than 2 GB for `vm.nv` and `compiler.nv`.
+- The C VM collects garbage with a precise mark-and-sweep collector
+  (`src/gc.c`). The collector runs at safe points in the interpreter loop and
+  between statements in the compiler, so an object is never freed while the
+  program can still see it. It is not generational and it does not move
+  objects, so a program with a very large live set pays for a full pass over
+  it now and then.
+- The Nova-in-Nova VM runs on the same collector. It drops the guest's dead
+  stack slots when a frame returns and when `gc()` is called, which is what
+  lets the host reclaim the memory behind them. The effect on the bootstrap
+  is large: stage 3 of `vm.nv` needs about 17 MB instead of more than
+  1.6 GB.
 - The Nova toolchain cannot use a builtin name (`print`, `len`, `str`, `error`,
-  `type`, `args`, `globals`, …) for a top-level function or variable: it would
-  shadow the builtin the toolchain itself needs.
+  `type`, `args`, `globals`, `gc`, …) for a top-level function or variable:
+  it would shadow the builtin the toolchain itself needs.
 
 ## Step 7 — what is left
 

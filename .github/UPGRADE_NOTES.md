@@ -1,5 +1,19 @@
 # Upgrade research and boundaries
 
+> **Date:** 2026-12-03
+> **Scope:** Hardening of `niv` and the bundled HTTP example, plus runtime
+> correctness fixes. This is not an independent security audit or a sandbox.
+> See [SECURITY.md](../SECURITY.md) for reporting and boundaries.
+
+## Table of contents
+
+- [Research](#research)
+- [Tests](#tests)
+- [Runtime / source corrections](#runtime--source-corrections)
+- [Performance note](#performance-note)
+
+## Research
+
 The 2026-12-03 upgrade prioritizes preserving user packages and reducing the
 risks of shelling out from Niv and the bundled HTTP example.
 
@@ -23,13 +37,19 @@ risks of shelling out from Niv and the bundled HTTP example.
   job uses read-only contents access; action version tags have not yet been
   converted to verified immutable commit pins.
 
+## Tests
+
 Tests cover both Nova compilers, two VMs, local Git repositories and a loopback
 HTTP server. This is not an independent security audit or a sandbox.
+
+## Runtime / source corrections
 
 Runtime/source corrections include accurate dictionary live-entry counts after
 deletion, tombstone-aware rehashing (avoiding unbounded growth during churn),
 and reporting write and close failures from `write_file`. These have regression
 tests; they do not add a language-level dictionary deletion API.
+
+## Performance note
 
 An eight-run interleaved sanity comparison against the prior build gave a
 median 0.439836 s → 0.457974 s on the dictionary benchmark (about 4% slower),
