@@ -29,6 +29,10 @@ jobs:
         uses: actions/checkout@v4
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          # Enable Pages if it is switched off, so a deploy does not fail
+          # just because nobody turned the site back on.
+          enablement: true
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
