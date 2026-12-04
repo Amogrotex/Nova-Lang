@@ -25,6 +25,10 @@ cd "$(dirname "$0")/.."
 
 NOVA=./nova
 MAIN=selfhost/main.nv
+# Every runtime source file, except main.c (it has its own main()). Listing
+# the directory keeps a new source file from being left out of the unit
+# test builds.
+RUNTIME_SRC=$(ls src/*.c | grep -v '/main\.c$')
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -210,8 +214,7 @@ fi
 
 section "C runtime: validated global cache unit test"
 if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
-    tests/global_cache_unit.c src/core.c src/value.c src/chunk.c src/lexer.c \
-    src/compiler.c src/vm.c src/gc.c src/builtin.c src/niv.c src/diag.c -lm \
+    tests/global_cache_unit.c $RUNTIME_SRC -lm \
     -o "$TMP/global_cache_unit" > "$TMP/cache-build.log" 2>&1 && \
     "$TMP/global_cache_unit" > "$TMP/cache-unit.log" 2>&1; then
     ok
@@ -223,8 +226,7 @@ fi
 
 section "C runtime: garbage collector unit test"
 if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
-    tests/gc_unit.c src/core.c src/value.c src/chunk.c src/lexer.c \
-    src/compiler.c src/vm.c src/gc.c src/builtin.c src/niv.c src/diag.c -lm \
+    tests/gc_unit.c $RUNTIME_SRC -lm \
     -o "$TMP/gc_unit" > "$TMP/gc-build.log" 2>&1 && \
     "$TMP/gc_unit" > "$TMP/gc-unit.log" 2>&1; then
     ok

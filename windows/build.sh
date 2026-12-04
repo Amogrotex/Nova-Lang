@@ -17,10 +17,12 @@ if [ -z "$runtime_version" ] || [ "$runtime_version" != "$installer_version" ]; 
 fi
 mkdir -p windows/staging
 rm -f windows/staging/nova.exe windows/staging/nova-update.ps1 windows/staging/msys-*.dll
+# Every file in src/ is compiled, so a new source file can never be left out
+# of the Windows build the way the collector's gc.c once was.
+sources=$(ls src/*.c)
 gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-clobbered \
     -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude -Wl,--stack,8388608 \
-    src/core.c src/value.c src/chunk.c src/lexer.c src/compiler.c \
-    src/vm.c src/builtin.c src/niv.c src/diag.c src/main.c \
+    $sources \
     -lm -o windows/staging/nova.exe
 cp windows/nova-update.ps1 windows/staging/nova-update.ps1
 # Bundle the MSYS runtime DLLs that ldd reports. Windows system DLLs are not copied.
