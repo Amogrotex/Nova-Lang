@@ -3,7 +3,7 @@
 Thank you for your interest in contributing to Nova! This document explains
 how to report bugs, propose features, and submit changes.
 
-> **Status:** Nova is an experimental project (v0.1.0). APIs, bytecode, and
+> **Status:** Nova is an experimental project (v0.2.0). APIs, bytecode, and
 > the standard library may change without notice. See
 > [Current limitations](README.md#current-limitations) in the README.
 

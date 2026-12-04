@@ -25,7 +25,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define NOVA_VERSION "0.1.0"
+#define NOVA_VERSION "0.2.0"
 
 /* Forward-declared so all modules can pass them around. */
 typedef struct NovaVM NovaVM;

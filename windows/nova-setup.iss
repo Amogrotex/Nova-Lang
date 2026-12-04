@@ -1,4 +1,4 @@
-#define NovaVersion "0.1.0"
+#define NovaVersion "0.2.0"
 
 [Setup]
 AppId={{F4A0BA7E-59B5-49F7-8438-9B30DE4720A7}

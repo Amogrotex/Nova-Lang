@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Amogrotex/Nova-Lang/actions/workflows/ci.yml/badge.svg)](https://github.com/Amogrotex/Nova-Lang/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version: 0.1.0](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+[![Version: 0.1.0](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 
 **A small, bytecode-interpreted programming language built from scratch.**
 
@@ -10,7 +10,7 @@ Nova includes a C compiler and virtual machine, a Nova implementation of its
 own compiler and VM, and `niv`, a Git-based package manager. It is an
 experimental project focused on learning, bootstrapping, and language design.
 
-> **Status: Experimental (v0.1.0).** Nova is not yet a general-purpose
+> **Status: Experimental (v0.2.0).** Nova is not yet a general-purpose
 > replacement for mature languages. See
 > [Current limitations](#current-limitations) before using it in production.
 > APIs and bytecode may change without notice.
@@ -302,6 +302,7 @@ windows/       Windows installer build and release instructions
 | Document | Description |
 | --- | --- |
 | [README.md](README.md) | This file — overview, quickstart, language tour |
+| [Website](https://amogrotex.github.io/Nova-Lang/) | The project site, built from [`site/`](site/) |
 | [ROADMAP.md](ROADMAP.md) | Self-hosting roadmap and working notes |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
