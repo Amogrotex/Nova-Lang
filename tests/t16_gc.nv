@@ -1,0 +1,70 @@
+// t16_gc.nv - the garbage collector must not disturb a running program.
+//
+// Every value below is reachable from a root (a global, a local, or the
+// stack) at the moment a collection happens, so it has to survive the
+// collection unchanged. The output has to be identical on the C VM and on
+// the Nova-in-Nova VM.
+
+fn make_pair(n) {
+    return {"n": n, "tag": "item-" + str(n)};
+}
+
+// Garbage that nothing refers to any more.
+let kept = [];
+for (let i = 0; i < 300; i = i + 1) {
+    let tmp = make_pair(i);
+    let junk = [tmp, "junk " + str(i), i * 2];
+    if (i % 100 == 0) { kept.push(tmp); }
+}
+gc();
+print("kept:", len(kept));
+print("kept[0]:", kept[0]["n"], kept[0]["tag"]);
+print("kept[2]:", kept[2]["n"], kept[2]["tag"]);
+
+// Values that live only in locals must survive.
+let a = "alpha";
+let b = "beta";
+gc();
+print("locals:", a, b);
+
+// Nested structures.
+let nested = {"l1": {"l2": {"l3": [10, 20, {"l4": "deep"}]}}};
+gc();
+print("deep:", nested["l1"]["l2"]["l3"][2]["l4"]);
+
+// Functions keep working after a collection.
+fn count(n) { if (n <= 0) { return 0; } return 1 + count(n - 1); }
+gc();
+print("count:", count(20));
+
+// A dictionary keeps its keys and values.
+let d = {};
+for (let i = 0; i < 100; i = i + 1) { d["k" + str(i)] = i; }
+gc();
+print("dict:", len(d), d["k50"]);
+
+// A collection inside a try block, with an error after it.
+try {
+    let x = [1, 2, 3];
+    gc();
+    error("after gc");
+} catch (m) {
+    print("caught:", m);
+}
+
+// A collection in a loop that also grows a live array.
+let acc = [];
+for (let i = 0; i < 200; i = i + 1) {
+    acc.push(i);
+    if (i % 50 == 0) { gc(); }
+}
+print("acc:", len(acc), acc[0], acc[199]);
+
+// Strings and the shared one-character strings.
+let s = "hello world";
+gc();
+print("slice:", s[0:5], s[6:11], len(s));
+print("char:", s[0], type(s[0]));
+
+// Imported modules and globals keep working.
+print("globals has print:", has(globals(), "print"));

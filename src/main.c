@@ -106,6 +106,8 @@ static void usage(const char *prog) {
     printf("  %s --update        download and run the latest Windows release installer\n", prog);
     printf("  %s --help          show this help\n", prog);
     printf("  %s --dump <file>   print the bytecode a file compiles to\n", prog);
+    printf("  %s --gc-off        disable the garbage collector\n", prog);
+    printf("  %s --gc-stress     collect at every safe point (for testing)\n", prog);
     printf("  %s niv [...]       run the package manager (same as running `niv`)\n", prog);
 }
 
@@ -165,6 +167,12 @@ int main(int argc, char **argv) {
         }
         if (strcmp(a, "--trace") == 0) {
             vm.trace = true; argi++; continue;
+        }
+        if (strcmp(a, "--gc-off") == 0) {
+            vm.gc_enabled = 0; argi++; continue;
+        }
+        if (strcmp(a, "--gc-stress") == 0) {
+            vm.gc_stress = 1; argi++; continue;
         }
         if (strcmp(a, "--dump") == 0) {
             dump = true; argi++; continue;

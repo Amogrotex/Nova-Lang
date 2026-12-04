@@ -211,7 +211,7 @@ fi
 section "C runtime: validated global cache unit test"
 if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
     tests/global_cache_unit.c src/core.c src/value.c src/chunk.c src/lexer.c \
-    src/compiler.c src/vm.c src/builtin.c src/niv.c src/diag.c -lm \
+    src/compiler.c src/vm.c src/gc.c src/builtin.c src/niv.c src/diag.c -lm \
     -o "$TMP/global_cache_unit" > "$TMP/cache-build.log" 2>&1 && \
     "$TMP/global_cache_unit" > "$TMP/cache-unit.log" 2>&1; then
     ok
@@ -219,6 +219,35 @@ if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
 else
     bad 'global_cache_unit' 'build or test failed'
     cat "$TMP/cache-build.log" "$TMP/cache-unit.log" 2>/dev/null | sed 's/^/      /'
+fi
+
+section "C runtime: garbage collector unit test"
+if ${CC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -Iinclude \
+    tests/gc_unit.c src/core.c src/value.c src/chunk.c src/lexer.c \
+    src/compiler.c src/vm.c src/gc.c src/builtin.c src/niv.c src/diag.c -lm \
+    -o "$TMP/gc_unit" > "$TMP/gc-build.log" 2>&1 && \
+    "$TMP/gc_unit" > "$TMP/gc-unit.log" 2>&1; then
+    ok
+    echo '  gc unit passed'
+else
+    bad 'gc_unit' 'build or test failed'
+    cat "$TMP/gc-build.log" "$TMP/gc-unit.log" 2>/dev/null | sed 's/^/      /'
+fi
+
+section "C runtime: the collector does not change what a program sees"
+if $NOVA tests/t16_gc.nv > "$TMP/gc-normal.out" 2>&1 && \
+   $NOVA --gc-stress tests/t16_gc.nv > "$TMP/gc-stress.out" 2>&1 && \
+   $NOVA --gc-off    tests/t16_gc.nv > "$TMP/gc-off.out"    2>&1; then
+    if diff -q "$TMP/gc-normal.out" "$TMP/gc-stress.out" >/dev/null && \
+       diff -q "$TMP/gc-normal.out" "$TMP/gc-off.out"    >/dev/null; then
+        ok
+        echo '  collector on, stressed and off produce the same output'
+    else
+        bad 'gc_modes' 'the output differs between the collector modes'
+        diff "$TMP/gc-normal.out" "$TMP/gc-stress.out" | sed 's/^/      /'
+    fi
+else
+    bad 'gc_modes' 'a collector mode failed to run'
 fi
 
 section "Package manager and local HTTP integration"

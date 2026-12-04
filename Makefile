@@ -17,10 +17,10 @@ PREFIX  ?= /usr/local
 BINDIR  ?= $(PREFIX)/bin
 
 SRC = src/core.c src/value.c src/chunk.c src/lexer.c src/compiler.c \
-      src/vm.c src/builtin.c src/niv.c src/diag.c src/main.c
+      src/vm.c src/gc.c src/builtin.c src/niv.c src/diag.c src/main.c
 OBJ = $(SRC:.c=.o)
 HDR = include/nova.h include/value.h include/chunk.h include/lexer.h \
-      include/compiler.h include/vm.h include/builtin.h include/niv.h
+      include/compiler.h include/vm.h include/gc.h include/builtin.h include/niv.h
 
 .PHONY: all clean install uninstall test run
 

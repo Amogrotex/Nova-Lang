@@ -54,6 +54,7 @@ let JOIN_FN = join;
 let PUSH_FN = push;
 let APPEND_FN = append;
 let LEN_FN = len;
+let GC_FN = gc;
 
 fn vm_new(g) {
     let vm = {};
@@ -171,10 +172,39 @@ fn host_print(vm, callee, stack, ci, argc) {
     return nil;
 }
 
+// Release the slots of a frame that has been left, so the host's collector
+// can reclaim the host objects those slots were the last reference to.
+fn vm_clear_slots(stack, from, to) {
+    for (let i = from; i < to; i = i + 1) { stack[i] = nil; }
+}
+
+// Run the garbage collector for the guest.
+//
+// The guest's values are host values, so the host's collector can only free
+// them once this VM has dropped its references. The slots above the guest's
+// stack pointer, the frames that have been popped and the handlers that
+// have been dropped are exactly those references, so they are cleared first
+// and the host's collector is asked to run afterwards.
+fn vm_gc(vm, live_top) {
+    let stack = vm["stack"];
+    vm_clear_slots(stack, live_top, len(stack));
+    let frames = vm["frames"];
+    vm_clear_slots(frames, vm["fcount"], len(frames));
+    let handlers = vm["handlers"];
+    vm_clear_slots(handlers, vm["hcount"], len(handlers));
+    GC_FN();
+}
+
 // Call something that is not a guest function: a host builtin, or a function
 // of the host program. The callee sits at stack[ci] and the arguments follow.
 fn host_call(vm, callee, stack, ci, argc) {
     let tw = vm["type_wrapper"];
+    if (callee == GC_FN) {
+        if (argc != 0) { error("native gc expects 0 args, got " + str(argc)); }
+        // The guest's stack pointer: everything from here up is live.
+        vm_gc(vm, ci + argc + 1);
+        return nil;
+    }
     if (callee == PRINT_FN or callee == WRITE_FN) {
         // print/write when an argument holds a guest function, or the type
         // wrapper: format it here so the output matches the C VM.
@@ -499,7 +529,10 @@ fn vm_loop(vm) {
                     sp = sp - 1;
                 }
                 if (fcount == 1) {
+                    let oldsp = sp;
                     sp = base;
+                    // The frame is gone: drop the references it held.
+                    for (let i = base + 1; i < oldsp; i = i + 1) { stack[i] = nil; }
                     return ["ok", nil];
                 }
                 // Drop the exception handlers of the frame we are leaving.
@@ -508,7 +541,10 @@ fn vm_loop(vm) {
                 vm["hcount"] = hc;
                 fcount = fcount - 1;
                 vm["fcount"] = fcount;
+                let oldsp = sp;
                 sp = base;
+                // The frame is gone: drop the references it held.
+                for (let i = base + 1; i < oldsp; i = i + 1) { stack[i] = nil; }
                 fr = frames[fcount - 1];
                 f = fr[0];
                 ip = fr[1];

@@ -19,4 +19,8 @@ int compiler_cur_col(void);
 int compiler_prev_col(void);
 const char *compiler_source(void);
 
+/* Mark the functions the compiler is still building, so the garbage
+ * collector keeps them alive. */
+void compiler_gc_mark(NovaVM *vm);
+
 #endif /* NOVA_COMPILER_H */

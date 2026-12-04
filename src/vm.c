@@ -22,6 +22,21 @@ void vm_init(NovaVM *vm) {
     vm->cur_file = NULL;
     memset(vm->global_names, 0, sizeof(vm->global_names));
     memset(vm->char_cache, 0, sizeof(vm->char_cache));
+    /* Garbage collector. The threshold is only a starting point; after the
+     * first collection it scales with the live set. */
+    vm->gc_roots = NULL;
+    vm->gc_root_count = 0;
+    vm->gc_root_cap = 0;
+    vm->gc_mark_stack = NULL;
+    vm->gc_mark_count = 0;
+    vm->gc_mark_cap = 0;
+    vm->gc_alloc_mark = nova_alloc_total();
+    vm->gc_threshold = 256 * 1024;
+    vm->gc_live_bytes = 0;
+    vm->gc_freed_bytes = 0;
+    vm->gc_collections = 0;
+    vm->gc_enabled = 1;
+    vm->gc_stress = 0;
     vm->global_index = nova_new_dict();
     vm_track(vm, (Obj *)vm->global_index);
     vm->imported = nova_new_dict();
@@ -30,8 +45,7 @@ void vm_init(NovaVM *vm) {
 }
 
 void vm_free(NovaVM *vm) {
-    nova_free_objects(vm->objs);
-    vm->objs = NULL;
+    gc_free_all(vm);
 }
 
 void vm_push(NovaVM *vm, NovaVal v) {
@@ -104,6 +118,7 @@ void vm_track(NovaVM *vm, Obj *o) {
      * (This used to walk the whole list to detect a double link, which made
      * every allocation O(n) and the VM quadratic.) */
     o->next = vm->objs;
+    o->marked = 0;
     vm->objs = o;
 }
 
@@ -131,6 +146,15 @@ ObjDict *vm_make_dict(NovaVM *vm) {
     ObjDict *d = nova_new_dict();
     vm_track(vm, (Obj *)d);
     return d;
+}
+ObjArray *vm_dict_keys(NovaVM *vm, ObjDict *d) {
+    ObjArray *a = vm_make_array(vm);
+    for (size_t i = 0; i < d->capacity; i++) {
+        DictEntry *e = &d->entries[i];
+        if (e->key && e->key != DICT_TOMBSTONE)
+            val_array_push(&a->items, nova_obj_val((Obj *)e->key));
+    }
+    return a;
 }
 ObjFunction *vm_make_function(NovaVM *vm, const char *name, int arity) {
     ObjFunction *f = nova_new_function(name, arity);
@@ -310,7 +334,8 @@ ObjFunction *vm_import_compile(NovaVM *vm, ObjString *module) {
     ObjFunction *fn = nova_compile(vm, path, src);
     free(src);
     if (!fn) longjmp(error_jmp, 1);
-    /* Already tracked: the compiler allocates functions through vm_make_function. */
+    /* The function stays rooted until the caller puts it on the VM stack
+     * (see OP_IMPORT). */
     return fn;
 }
 
@@ -346,6 +371,12 @@ static InterpretResult run(NovaVM *vm) {
 } while(0)
 
     for (;;) {
+        /* Safe point for the garbage collector: at the top of the dispatch
+         * loop every live object is reachable from the VM's roots (the
+         * stack, the globals, the frames), so nothing can be freed that the
+         * program can still see. */
+        gc_maybe_collect(vm);
+
         if (vm->trace) chunk_disassemble_instr(frame->fn->chunk,
             (int)(frame->ip - frame->fn->chunk->code));
 
@@ -503,6 +534,9 @@ static InterpretResult run(NovaVM *vm) {
                  * That replaces callee+args with ret on the caller's stack. */
                 NovaVal *callee_slot = frame->slots;
                 vm->frame_count--;
+                /* The frame we leave must not keep a pointer to a function
+                 * the collector may free later. */
+                vm->frames[vm->frame_count].fn = NULL;
                 frame = &vm->frames[vm->frame_count - 1];
                 vm->sp = callee_slot;
                 vm_push(vm, ret);
@@ -637,15 +671,20 @@ static InterpretResult run(NovaVM *vm) {
                 if (!modfn) return INTERP_RUNTIME_ERROR;
                 /* Push module function as the callee (0 args). */
                 vm_push(vm, nova_obj_val((Obj *)modfn));
-                /* Set up a new call frame, exactly like call_value does. */
+                /* Set up a new call frame, exactly like call_value does.
+                 * The function is on the stack now, so it is rooted. */
                 if (vm->frame_count >= FRAMES_MAX) {
                     vm_runtime_error(vm, "call stack overflow");
                     return INTERP_RUNTIME_ERROR;
                 }
-                CallFrame *new_frame = &vm->frames[vm->frame_count++];
+                CallFrame *new_frame = &vm->frames[vm->frame_count];
                 new_frame->fn = modfn;
                 new_frame->ip = modfn->chunk->code;
                 new_frame->slots = vm->sp - 1; /* callee is at sp-1, 0 args */
+                vm->frame_count++;
+                /* nova_compile left the module function rooted; it is on the
+                 * stack and in the frame now, so the root can go. */
+                gc_root_pop(vm);
                 /* Refresh local frame pointer so the loop dispatches in the
                  * module frame on the next iteration. */
                 frame = &vm->frames[vm->frame_count - 1];
@@ -704,16 +743,19 @@ InterpretResult nova_interpret_source(NovaVM *vm, const char *file, const char *
     vm->cur_file = (char*)file;
     ObjFunction *fn = nova_compile(vm, file, src);
     if (!fn) return INTERP_COMPILE_ERROR;
-    /* Already tracked: the compiler allocates functions through vm_make_function. */
+    /* nova_compile left the script function rooted until it is reachable
+     * from a root set; the VM stack is one. */
 
     /* Set up first call frame. */
     vm->frame_count = 0;
-    CallFrame *frame = &vm->frames[vm->frame_count++];
+    CallFrame *frame = &vm->frames[0];
     frame->fn = fn;
     frame->ip = fn->chunk->code;
     frame->slots = vm->sp;
+    vm->frame_count = 1;
     /* Push fn as slot 0 */
     vm_push(vm, nova_obj_val((Obj *)fn));
+    gc_root_pop(vm);
     InterpretResult r = run(vm);
     return r;
 }
@@ -730,6 +772,7 @@ int nova_dump_file(NovaVM *vm, const char *path) {
     free(src);
     if (!fn) return 1;
     chunk_dump_function(fn, 0);
+    gc_root_pop(vm);
     return 0;
 }
 

@@ -6,6 +6,7 @@
 #include "value.h"
 #include "chunk.h"
 #include "compiler.h"
+#include "gc.h"
 
 #define STACK_MAX 4096
 #define FRAMES_MAX 128
@@ -54,6 +55,27 @@ struct NovaVM {
     /* One-character strings, created on first use and then shared, so that
      * s[i] on a string does not allocate a new object every time. */
     ObjString *char_cache[256];
+    /* ---- Garbage collector ---- */
+    /* Objects a C local still holds; see gc.h. */
+    Obj  **gc_roots;
+    int    gc_root_count;
+    int    gc_root_cap;
+    /* The mark worklist. */
+    Obj  **gc_mark_stack;
+    int    gc_mark_count;
+    int    gc_mark_cap;
+    /* Allocation counter at the last collection, and the budget for the
+     * next one. */
+    size_t gc_alloc_mark;
+    size_t gc_threshold;
+    /* Bytes held by live objects after the last collection. */
+    size_t gc_live_bytes;
+    /* Totals, for --gc-stats and the gc_stats() builtin. */
+    size_t gc_freed_bytes;
+    int    gc_collections;
+    /* 0 disables collection, 1 collects at every safe point. */
+    int    gc_enabled;
+    int    gc_stress;
 };
 
 typedef enum {
@@ -101,6 +123,8 @@ ObjString   *vm_make_string(NovaVM *vm, const char *s, size_t len);
 ObjString   *vm_char_string(NovaVM *vm, unsigned char c);
 ObjArray    *vm_make_array(NovaVM *vm);
 ObjDict     *vm_make_dict(NovaVM *vm);
+/* The keys of a dictionary, as a tracked array. */
+ObjArray    *vm_dict_keys(NovaVM *vm, ObjDict *d);
 ObjFunction *vm_make_function(NovaVM *vm, const char *name, int arity);
 ObjNative   *vm_make_native(NovaVM *vm, const char *name, NativeFn fn, int arity);
 

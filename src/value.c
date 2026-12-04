@@ -196,6 +196,8 @@ bool dict_delete(ObjDict *d, ObjString *key) {
     return true;
 }
 
+/* The keys of a dictionary, in insertion order of the slots. The caller
+ * tracks the result (see vm_dict_keys). */
 ObjArray *dict_keys(ObjDict *d) {
     ObjArray *a = nova_new_array();
     for (size_t i = 0; i < d->capacity; i++) {
@@ -282,32 +284,5 @@ const char *nova_val_to_cstr(NovaVal v, char *buf, size_t bufsz) {
 }
 
 /* ---- Free all heap objects ---- */
+/* The garbage collector owns the object list now; see gc.c. */
 
-void nova_free_objects(Obj *head) {
-    Obj *o = head;
-    while (o) {
-        Obj *next = o->next;
-        switch (o->obj_type) {
-            case NOVA_OBJ_STRING: free(o); break;
-            case NOVA_OBJ_ARRAY:
-                val_array_free(&((ObjArray *)o)->items);
-                free(o); break;
-            case NOVA_OBJ_DICT:
-                if (((ObjDict *)o)->entries) free(((ObjDict *)o)->entries);
-                free(o); break;
-            case NOVA_OBJ_FUNCTION: {
-                ObjFunction *f = (ObjFunction *)o;
-                /* chunk freed by compiler side */
-                if (f->name) free(f->name);
-                free(o); break;
-            }
-            case NOVA_OBJ_NATIVE: {
-                ObjNative *n = (ObjNative *)o;
-                if (n->name) free(n->name);
-                free(o); break;
-            }
-            default: free(o); break;
-        }
-        o = next;
-    }
-}

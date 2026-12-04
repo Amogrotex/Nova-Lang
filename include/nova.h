@@ -41,4 +41,8 @@ void *nova_realloc(void *ptr, size_t old_sz, size_t new_sz);
 char *nova_strdup(const char *s);
 char *nova_strndup(const char *s, size_t n);
 
+/* Total bytes handed out by nova_alloc/nova_realloc so far. The garbage
+ * collector uses it to decide when to collect. */
+size_t nova_alloc_total(void);
+
 #endif /* NOVA_H */

@@ -5,6 +5,7 @@
  */
 #include "compiler.h"
 #include "vm.h"
+#include "gc.h"
 #include "diag.h"
 #include <stdio.h>
 #include <setjmp.h>
@@ -77,6 +78,7 @@ typedef struct {
     Token cur;
     bool had_error;
     bool panic;
+    bool compiling;   /* true while a compilation is in progress */
     NovaVM *vm;
     Compiler *current;
     const char *source;
@@ -1083,7 +1085,11 @@ static void fn_declaration(void) {
     compiler_init(&fn_c, parser.current, FN_FUNCTION, nm);
     fn_body(&fn_c, nm);
     ObjFunction *fn = compiler_end();
+    /* The function is not reachable from the enclosing function yet, so it
+     * is rooted until it is in the enclosing chunk's constant pool. */
+    gc_root_push(parser.vm, (Obj *)fn);
     uint16_t cidx = chunk_add_constant(cur_chunk(), nova_obj_val((Obj *)fn));
+    gc_root_pop(parser.vm);
     emit(OP_CONSTANT); emit_u16(cidx);
     if (global) {
         emit(OP_SET_GLOBAL); emit_u16(gname);
@@ -1126,6 +1132,10 @@ static void import_statement(void) {
 }
 
 static void declaration(Compiler *c) {
+    /* Safe point for the garbage collector: between two statements every
+     * live object is reachable from the function that is being compiled
+     * (its constant pool) or from the enclosing functions. */
+    gc_maybe_collect(parser.vm);
     if (match_p(TOK_LET)) let_declaration();
     else if (match_p(TOK_FN)) fn_declaration();
     else statement(c);
@@ -1141,6 +1151,7 @@ ObjFunction *nova_compile(NovaVM *vm, const char *file, const char *src) {
     parser.source = src;
     parser.had_error = false;
     parser.panic = false;
+    parser.compiling = true;
 
     Compiler top;
     compiler_init(&top, NULL, FN_SCRIPT, "__main__");
@@ -1150,5 +1161,20 @@ ObjFunction *nova_compile(NovaVM *vm, const char *file, const char *src) {
         declaration(&top);
     }
     ObjFunction *fn = compiler_end();
-    return parser.had_error ? NULL : fn;
+    parser.compiling = false;
+    if (parser.had_error) return NULL;
+    /* The script function is not reachable from the VM yet. It stays rooted
+     * until the caller puts it on the VM stack. */
+    gc_root_push(vm, (Obj *)fn);
+    return fn;
+}
+
+/* ---- Garbage collector hook ---- */
+
+/* The functions that are still being compiled are only reachable from the
+ * compiler's own chain, so the collector asks for them here. */
+void compiler_gc_mark(NovaVM *vm) {
+    if (!parser.compiling) return;
+    for (Compiler *c = parser.current; c; c = c->enclosing)
+        gc_mark_obj(vm, (Obj *)c->fn);
 }

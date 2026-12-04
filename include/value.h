@@ -47,6 +47,7 @@ typedef struct {
  * so we can cast between them safely. */
 struct Obj {
     NovaObjType obj_type;
+    uint8_t marked;  /* GC mark bit: set while the object is reachable */
     Obj *next;       /* linked list for GC / freeing */
 };
 
@@ -144,7 +145,7 @@ void nova_print_val(NovaVal v);
 const char *nova_val_to_cstr(NovaVal v, char *buf, size_t bufsz);
 
 /* ---- Object memory ---- */
-void nova_free_objects(Obj *head);
+/* The garbage collector owns the object list now; see gc.h. */
 
 /* ---- Dictionary helpers ---- */
 bool     dict_get(ObjDict *d, ObjString *key, NovaVal *out);

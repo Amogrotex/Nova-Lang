@@ -20,7 +20,7 @@ let BUILTIN_NAMES = [
     "input", "push", "range", "clock", "type", "assert", "read_file",
     "write_file", "exists", "keys", "append", "sqrt", "int", "red", "green",
     "yellow", "blue", "bold", "error", "shell", "args", "env", "sleep",
-    "char_code", "char_from"
+    "char_code", "char_from", "gc", "gc_stats"
 ];
 
 fn builtin_globals() {

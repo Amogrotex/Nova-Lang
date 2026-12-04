@@ -254,8 +254,7 @@ static NovaVal bi_exists(NovaVM *vm, int argc, NovaVal *args) {
 
 static NovaVal bi_keys(NovaVM *vm, int argc, NovaVal *args) {
     if (IS_DICT(args[0])) {
-        ObjArray *a = dict_keys(AS_DICT(args[0]));
-        vm_track(vm, (Obj*)a);
+        ObjArray *a = vm_dict_keys(vm, AS_DICT(args[0]));
         return nova_obj_val((Obj*)a);
     }
     if (IS_ARRAY(args[0])) {
@@ -418,6 +417,26 @@ static void reg(NovaVM *vm, const char *name, NativeFn fn, int arity) {
     vm_add_global(vm, s, nova_obj_val((Obj*)n));
 }
 
+/* gc() -- run the garbage collector now. Returns nil; use gc_stats() for
+ * the numbers. */
+static NovaVal bi_gc(NovaVM *vm, int argc, NovaVal *args) {
+    (void)argc; (void)args;
+    gc_collect(vm);
+    return nova_nil();
+}
+
+/* gc_stats() -> dict with what the collector has done so far. */
+static NovaVal bi_gc_stats(NovaVM *vm, int argc, NovaVal *args) {
+    (void)argc; (void)args;
+    ObjDict *d = vm_make_dict(vm);
+    dict_set(d, vm_make_string(vm, "live_bytes", 10),    nova_num((double)vm->gc_live_bytes));
+    dict_set(d, vm_make_string(vm, "freed_bytes", 11),   nova_num((double)vm->gc_freed_bytes));
+    dict_set(d, vm_make_string(vm, "collections", 11),   nova_num((double)vm->gc_collections));
+    dict_set(d, vm_make_string(vm, "threshold", 9),      nova_num((double)vm->gc_threshold));
+    dict_set(d, vm_make_string(vm, "enabled", 7),        nova_bool(vm->gc_enabled != 0));
+    return nova_obj_val((Obj *)d);
+}
+
 void nova_register_builtins(NovaVM *vm) {
     reg(vm, "print",  bi_print, -1); /* variadic */
     reg(vm, "write",  bi_write, -1); /* variadic, no newline */
@@ -453,4 +472,6 @@ void nova_register_builtins(NovaVM *vm) {
     reg(vm, "sleep",  bi_sleep, 1);
     reg(vm, "char_code", bi_char_code, 1);
     reg(vm, "char_from", bi_char_from, 1);
+    reg(vm, "gc",       bi_gc, 0);
+    reg(vm, "gc_stats", bi_gc_stats, 0);
 }
