@@ -7,3 +7,4 @@ nova.prebuilt
 nova-lang.zip
 windows/staging/
 installer-output/
+site/node_modules/
